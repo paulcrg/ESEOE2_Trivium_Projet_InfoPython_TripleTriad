@@ -1,3 +1,6 @@
+
+#Je vous ai pas enlevé les notations la famille no problem c'est cadeau
+
 from jeu.carte import Carte
 
 TAILLE = 3
