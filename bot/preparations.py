@@ -72,7 +72,7 @@ def creer_partie(message, serveur, salon, partie, origine=None):
 def lire_partie(message):
     with closing(sqlite3.connect(BASE)) as db:
         ligne = db.execute("SELECT etat FROM parties WHERE message=?", (message,)).fetchone()
-    return Manche(**json.loads(ligne[0])) if ligne else None
+    return Manche.restaurer(json.loads(ligne[0])) if ligne else None
 
 
 def modifier_partie(message, operation):
@@ -82,7 +82,7 @@ def modifier_partie(message, operation):
         ligne = db.execute("SELECT etat FROM parties WHERE message=?", (message,)).fetchone()
         if ligne is None:
             raise ValueError("Partie introuvable.")
-        partie = Manche(**json.loads(ligne[0]))
+        partie = Manche.restaurer(json.loads(ligne[0]))
         operation(partie)
         db.execute("UPDATE parties SET etat=?, coups=? WHERE message=?",
                    (json.dumps(partie.sauvegarde()), partie.coups, message))

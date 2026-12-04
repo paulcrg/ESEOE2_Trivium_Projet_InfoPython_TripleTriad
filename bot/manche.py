@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 
 from jeu.carte import Deck
+from jeu.noms import ANCIENS_NOMS
 
 CASES = tuple(f"{ligne}{colonne}" for ligne in "ABC" for colonne in (1, 2, 3))
 COTES = ("haut", "droite", "bas", "gauche")
@@ -29,6 +30,19 @@ class Manche:
         valeurs = {c.nom: [getattr(c, cote) for cote in COTES] for main in jeux for c in main}
         return cls([premier, second], [[c.nom for c in main] for main in jeux],
                    valeurs, [None] * 9, [None] * 9, niveau_ia)
+
+    @classmethod
+    def restaurer(cls, etat):
+        # Les noms servaient déjà de clés ; garder les valeurs tirées à l'origine.
+        partie = cls(**etat)
+        changements = {n: ANCIENS_NOMS[n] for n in partie.valeurs if n in ANCIENS_NOMS}
+        if changements:
+            partie.valeurs = {changements.get(n, n): valeurs for n, valeurs in partie.valeurs.items()}
+            partie.mains = [[changements.get(n, n) for n in main] for main in partie.mains]
+            partie.plateau = [changements.get(n, n) for n in partie.plateau]
+            for ancien, nouveau in changements.items():
+                partie.dernier = partie.dernier.replace(ancien, nouveau)
+        return partie
 
     def sauvegarde(self):
         return asdict(self)

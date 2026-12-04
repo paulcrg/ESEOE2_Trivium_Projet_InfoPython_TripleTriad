@@ -2,8 +2,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from bot.catalogue import Catalogue, PAR_NOM, fiche, suggestions
-from bot.entrainement import Entrainement, consigne
+from bot.catalogue import Catalogue, fiche, suggestions, trouver_carte
+from bot.entrainement import ouvrir_entrainement
 from bot.interface import ChoixMode, MenuAccueil, REGLES, afficher_preparation, creer_embed_accueil
 
 
@@ -41,7 +41,7 @@ class Commandes(commands.Cog):
 
     @app_commands.command(name="plateau", description="T’entraîner à capturer une carte en un coup")
     async def plateau(self, interaction: discord.Interaction):
-        await interaction.response.send_message(consigne(), view=Entrainement(), ephemeral=True)
+        await ouvrir_entrainement(interaction)
 
     @app_commands.command(name="reprendre", description="Retrouver une partie sur ce serveur")
     async def reprendre(self, interaction: discord.Interaction):
@@ -54,7 +54,7 @@ class Commandes(commands.Cog):
         if plat is None:
             await interaction.response.send_message("Choisis un niveau puis un plat.", view=Catalogue(), ephemeral=True)
             return
-        carte = PAR_NOM.get(plat) or next((c for c in PAR_NOM.values() if c.nom.casefold() == plat.casefold()), None)
+        carte = trouver_carte(plat)
         if carte is None:
             await interaction.response.send_message("Plat introuvable. Choisis une suggestion ou ouvre /cartes.", ephemeral=True)
             return

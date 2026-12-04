@@ -3,8 +3,23 @@ from discord import app_commands
 
 from bot.visuels import CASSIS, image_fiche
 from jeu.carte import CATALOGUE_CARTES, Carte
+from jeu.noms import ANCIENS_NOMS, cle_nom
 
 PAR_NOM = {c.nom: c for c in CATALOGUE_CARTES}
+
+
+NOMS_RECHERCHE = {c.nom: {cle_nom(c.nom)} for c in CATALOGUE_CARTES}
+for ancien, nouveau in ANCIENS_NOMS.items():
+    NOMS_RECHERCHE[nouveau].add(cle_nom(ancien))
+
+
+def trouver_carte(nom):
+    if nom in PAR_NOM:
+        return PAR_NOM[nom]
+    if nom in ANCIENS_NOMS:
+        return PAR_NOM[ANCIENS_NOMS[nom]]
+    cle = cle_nom(nom)
+    return next((PAR_NOM[n] for n, cles in NOMS_RECHERCHE.items() if cle in cles), None)
 
 
 def valeurs_chiffrees(valeurs):
@@ -20,8 +35,9 @@ def fiche(carte):
 
 
 async def suggestions(interaction: discord.Interaction, current: str):
+    cle = cle_nom(current)
     return [app_commands.Choice(name=f"{c.nom} · niv. {c.niveau}", value=c.nom)
-            for c in CATALOGUE_CARTES if current.casefold() in c.nom.casefold()][:25]
+            for c in CATALOGUE_CARTES if any(cle in variante for variante in NOMS_RECHERCHE[c.nom])][:25]
 
 
 class Catalogue(discord.ui.View):

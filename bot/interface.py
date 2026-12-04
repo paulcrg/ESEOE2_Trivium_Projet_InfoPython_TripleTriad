@@ -4,7 +4,7 @@ import sqlite3
 import discord
 
 from bot.duels import ChoixAdversaire
-from bot.entrainement import Entrainement, consigne
+from bot.entrainement import ouvrir_entrainement
 from bot.preparations import parties_joueur, retrouver
 from bot.parties import Reprises, retourner, nouveau_plateau, bouton_lien
 from bot.catalogue import Catalogue
@@ -115,7 +115,7 @@ class MenuAccueil(discord.ui.View):
 
     @discord.ui.button(label="Entraînement", style=discord.ButtonStyle.primary, custom_id="trivium:plateau")
     async def plateau(self, interaction, bouton):
-        await interaction.response.send_message(consigne(), view=Entrainement(), ephemeral=True)
+        await ouvrir_entrainement(interaction)
 
     @discord.ui.button(label="Reprendre", style=discord.ButtonStyle.secondary, custom_id="trivium:reprendre")
     async def reprendre(self, interaction, bouton):

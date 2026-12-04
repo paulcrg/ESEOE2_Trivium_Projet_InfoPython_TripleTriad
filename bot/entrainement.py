@@ -2,6 +2,7 @@ import discord
 
 from bot.catalogue import PAR_NOM, valeurs_chiffrees
 from bot.manche import CASES, COTES
+from bot.visuels import CASSIS, image_grille
 
 
 # Exercice sur un seul coup. L'ordre des valeurs est haut, droite, bas, gauche.
@@ -18,11 +19,31 @@ VERS_GARDE = {"A2": 2, "B1": 1, "B3": 3, "C2": 0}
 def consigne():
     return (
         "**Plateau d’entraînement** · Un seul coup à jouer\n"
-        "La Baguette rouge est en **B2**, au centre. "
+        "La Baguette du camp miel est en **B2**, au centre. "
         f"Ses valeurs sont **{valeurs_chiffrees(GARDE)}**.\n"
         "Choisis une de tes cartes, puis une case libre pour tenter de la capturer. "
-        "Tu joues en bleu."
+        "Ton bandeau est bleu pétrole."
     )
+
+
+def plateau_tutoriel(pseudo, nom=None, case=None, capture=False):
+    cartes = [None] * 9
+    camps = [None] * 9
+    cartes[4], camps[4] = "Baguette", 0 if capture else 1
+    if case is not None:
+        i = CASES.index(case)
+        cartes[i], camps[i] = nom, 0
+    fichier = discord.File(image_grille(cartes, {**CARTES, "Baguette": GARDE}, camps, [pseudo, "Trivium"]),
+                           filename="exercice.png")
+    embed = discord.Embed(title="Trivium · Entraînement", colour=CASSIS)
+    embed.set_image(url="attachment://exercice.png")
+    return embed, fichier
+
+
+async def ouvrir_entrainement(interaction):
+    embed, fichier = plateau_tutoriel(interaction.user.display_name)
+    await interaction.response.send_message(consigne(), embed=embed, file=fichier,
+                                            view=Entrainement(), ephemeral=True)
 
 
 def resultat(nom, case):
@@ -35,8 +56,8 @@ def resultat(nom, case):
     if attaque > defense:
         return True, f"{detail} La Baguette passe dans ton camp."
     if attaque == defense:
-        return False, f"{detail} Une égalité laisse la Baguette dans le camp rouge."
-    return False, f"{detail} La Baguette reste dans le camp rouge."
+        return False, f"{detail} Une égalité laisse la Baguette dans le camp miel."
+    return False, f"{detail} La Baguette reste dans le camp miel."
 
 
 class Case(discord.ui.Button):
@@ -99,8 +120,9 @@ class Entrainement(discord.ui.View):
             self.cases["B2"].style = discord.ButtonStyle.primary
         for element in self.children:
             element.disabled = True
+        embed, fichier = plateau_tutoriel(interaction.user.display_name, self.carte, bouton.position, capture)
         await interaction.response.edit_message(
-            content=f"**{self.carte} en {bouton.position}**\n{bilan}\nRejoue avec /plateau pour essayer un autre côté.",
+            embed=embed, attachments=[fichier], content=f"**{self.carte} en {bouton.position}**\n{bilan}\nRejoue avec /plateau pour essayer un autre côté.",
             view=self,
         )
         self.stop()

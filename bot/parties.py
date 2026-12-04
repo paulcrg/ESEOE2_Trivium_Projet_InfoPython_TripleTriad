@@ -40,7 +40,7 @@ def presentation(partie, serveur=None):
     pseudos = noms_plateau(partie, serveur)
     joueurs = [partie.nom_joueur(i) for i in range(2)]
     scores = [partie.score(i) for i in range(2)]
-    entete = f"🔵 {joueurs[0]}  ·  🔴 {joueurs[1]}"
+    entete = f"● {joueurs[0]} (pétrole)  ·  ◆ {joueurs[1]} (miel)"
     if partie.niveau_ia:
         entete += f" ({partie.niveau_ia})"
     if partie.coups == 9:
