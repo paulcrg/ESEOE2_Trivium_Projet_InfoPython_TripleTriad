@@ -21,6 +21,8 @@ class Manche:
     dernier: str = ""
     demandeur_revanche: int | None = None
 
+    pseudos: list[str] | None = None
+
     @classmethod
     def nouvelle(cls, premier, second, niveau_ia=""):
         jeux = [Deck.generer_main_equilibree(str(j)) for j in (premier, second)]

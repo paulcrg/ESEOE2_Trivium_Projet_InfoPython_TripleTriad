@@ -79,7 +79,8 @@ class ChoixIA(discord.ui.View):
         self.lancement = True
         await interaction.response.defer()
         try:
-            message = await nouveau_plateau(interaction.channel, interaction.user.id, 0, niveau)
+            message = await nouveau_plateau(interaction.channel, interaction.user.id, 0, niveau,
+                                            pseudos=[interaction.user.display_name, "Trivium"])
         except (discord.HTTPException, sqlite3.Error):
             self.lancement = False
             logging.exception("Impossible d’ouvrir le plateau IA")

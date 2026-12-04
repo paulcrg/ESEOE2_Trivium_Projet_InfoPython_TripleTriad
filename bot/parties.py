@@ -26,14 +26,25 @@ def bouton_lien(url):
     return vue
 
 
-def presentation(partie):
+def noms_plateau(partie, serveur=None):
+    if partie.pseudos:
+        return partie.pseudos
+    noms = []
+    for identifiant in partie.joueurs:
+        membre = serveur.get_member(identifiant) if serveur and hasattr(serveur, "get_member") else None
+        noms.append(membre.display_name if membre else (f"Joueur · {identifiant}" if identifiant else "Trivium"))
+    return noms
+
+
+def presentation(partie, serveur=None):
+    pseudos = noms_plateau(partie, serveur)
     joueurs = [partie.nom_joueur(i) for i in range(2)]
     scores = [partie.score(i) for i in range(2)]
-    entete = f"🔵 J1 {joueurs[0]}  ·  🔴 J2 {joueurs[1]}"
+    entete = f"🔵 {joueurs[0]}  ·  🔴 {joueurs[1]}"
     if partie.niveau_ia:
         entete += f" ({partie.niveau_ia})"
     if partie.coups == 9:
-        titre = "Égalité" if scores[0] == scores[1] else f"Victoire du joueur {scores.index(max(scores))+1}"
+        titre = "Égalité" if scores[0] == scores[1] else f"Victoire de {joueurs[scores.index(max(scores))]}"
         statut = f"**{titre} · {scores[0]}–{scores[1]}**"
         vue = Fin(demande=bool(partie.demandeur_revanche))
     else:
@@ -46,16 +57,39 @@ def presentation(partie):
     if partie.demandeur_revanche:
         embed.add_field(name="Revanche", value=f"<@{partie.demandeur_revanche}> propose de rejouer.")
     embed.set_image(url="attachment://plateau.png")
-    resume = ", ".join(f"{CASES[i]} {nom} J{partie.camps[i]+1}" for i, nom in enumerate(partie.plateau) if nom)
-    fichier = discord.File(image_plateau(partie), filename="plateau.png",
+    resume = ", ".join(f"{CASES[i]} {nom} · {pseudos[partie.camps[i]]}" for i, nom in enumerate(partie.plateau) if nom)
+    fichier = discord.File(image_plateau(partie, pseudos), filename="plateau.png",
                            description=resume or "Grille vide de trois lignes et trois colonnes.")
     return dict(content=None, embed=embed, attachments=[fichier], view=vue,
                 allowed_mentions=discord.AllowedMentions.none())
 
 
+async def retrouver_pseudos(message, partie):
+    """Complète les anciennes sauvegardes quand Discord connaît encore les membres."""
+    if partie.pseudos or not hasattr(message.guild, "fetch_member"):
+        return partie
+    noms = []
+    for identifiant in partie.joueurs:
+        if identifiant == 0:
+            noms.append("Trivium")
+            continue
+        membre = message.guild.get_member(identifiant)
+        if membre is None:
+            try:
+                membre = await message.guild.fetch_member(identifiant)
+            except discord.HTTPException:
+                return partie
+        noms.append(membre.display_name)
+
+    def enregistrer(etat):
+        etat.pseudos = noms
+    return base.modifier_partie(message.id, enregistrer)
+
+
 async def actualiser(message):
     partie = base.lire_partie(message.id)
-    rendu = presentation(partie)
+    partie = await retrouver_pseudos(message, partie)
+    rendu = presentation(partie, message.guild)
     suite = base.suite_revanche(message.id) if partie.coups == 9 else None
     if suite:
         vue = rendu["view"]
@@ -66,16 +100,17 @@ async def actualiser(message):
     await message.edit(**rendu)
 
 
-async def ouvrir_partie(message, premier, second, niveau="", origine=None):
+async def ouvrir_partie(message, premier, second, niveau="", origine=None, pseudos=None):
     partie = Manche.nouvelle(premier, second, niveau)
+    partie.pseudos = pseudos
     base.creer_partie(message.id, message.guild.id, message.channel.id, partie, origine)
-    await message.edit(**presentation(partie))
+    await message.edit(**presentation(partie, message.guild))
 
 
-async def nouveau_plateau(salon, premier, second, niveau="", origine=None):
+async def nouveau_plateau(salon, premier, second, niveau="", origine=None, pseudos=None):
     message = await salon.send("Distribution des cartes…")
     try:
-        await ouvrir_partie(message, premier, second, niveau, origine)
+        await ouvrir_partie(message, premier, second, niveau, origine, pseudos)
     except Exception:
         if base.lire_partie(message.id) is None:
             await message.delete()
@@ -113,7 +148,8 @@ class CasesPrivees(discord.ui.View):
                 await interaction.edit_original_response(content=str(erreur), view=None)
                 return
             try:
-                await self.message.edit(**presentation(partie))
+                partie = await retrouver_pseudos(self.message, partie)
+                await self.message.edit(**presentation(partie, self.message.guild))
                 texte = f"**{self.nom}** posée en **{CASES[case]}**."
             except discord.HTTPException:
                 texte = "Coup enregistré. Utilise /reprendre pour rafraîchir le plateau."
@@ -181,7 +217,10 @@ class Fin(discord.ui.View):
                 url = lien(interaction.guild_id, interaction.channel_id, suite[0])
             elif partie.niveau_ia or (partie.demandeur_revanche and partie.demandeur_revanche != joueur):
                 premier, second = partie.joueurs if partie.niveau_ia else reversed(partie.joueurs)
-                message = await nouveau_plateau(avant.channel, premier, second, partie.niveau_ia, avant.id)
+                noms = noms_plateau(partie, avant.guild)
+                if not partie.niveau_ia:
+                    noms = list(reversed(noms))
+                message = await nouveau_plateau(avant.channel, premier, second, partie.niveau_ia, avant.id, noms)
                 url = message.jump_url
                 await actualiser(avant)
             else:

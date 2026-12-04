@@ -37,11 +37,12 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
             channel=SimpleNamespace(id=2, send=AsyncMock()), edit=AsyncMock())
 
     async def test_duel_main_privee_et_double_clic(self):
-        demande = Invitation(1, SimpleNamespace(id=11), SimpleNamespace(id=22))
+        demande = Invitation(1, SimpleNamespace(id=11, display_name="Éloïse"), SimpleNamespace(id=22, display_name="Paul"))
         self.assertFalse(await demande.interaction_check(interaction(99, self.message)))
         await demande.repondre(interaction(22, self.message), True)
         partie = base.lire_partie(100)
         self.assertEqual(partie.joueurs, [11, 22])
+        self.assertEqual(partie.pseudos, ["Éloïse", "Paul"])
         public = self.message.edit.await_args.kwargs
         self.assertTrue(all(nom not in public["embed"].description for nom in partie.mains[0]))
         for joueur, peut_jouer in ((11, True), (22, False), (99, False)):
@@ -115,3 +116,24 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(resultat("Croissant", "A1")[0])
         self.assertTrue(all(v.is_persistent() for v in (Plateau(), Fin(), MenuAccueil())))
         self.assertIn("cartes", [c.name for c in Commandes().get_app_commands()])
+
+    def test_glyphes_du_catalogue(self):
+        from bot.visuels import police
+        fonte = police(24)
+        manquant = bytes(fonte.getmask(chr(0x10FFFF)))
+        lettres = set("".join(PAR_NOM) + "ŒÉëïùÇ")
+        for lettre in lettres:
+            if not lettre.isspace():
+                self.assertNotEqual(bytes(fonte.getmask(lettre)), manquant, lettre)
+
+    async def test_recuperation_pseudos_ancienne_partie(self):
+        from bot.parties import actualiser
+        partie = Manche.nouvelle(11, 22)
+        base.creer_partie(100, 1, 2, partie)
+        self.message.guild.get_member = lambda identifiant: None
+        self.message.guild.fetch_member = AsyncMock(side_effect=[
+            SimpleNamespace(display_name="Paul"), SimpleNamespace(display_name="Philippe")])
+        await actualiser(self.message)
+        await actualiser(self.message)
+        self.assertEqual(base.lire_partie(100).pseudos, ["Paul", "Philippe"])
+        self.assertEqual(self.message.guild.fetch_member.await_count, 2)

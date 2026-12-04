@@ -33,7 +33,8 @@ class Invitation(discord.ui.View):
                 return
             if accepte:
                 try:
-                    await ouvrir_partie(interaction.message, self.auteur.id, self.adversaire.id)
+                    await ouvrir_partie(interaction.message, self.auteur.id, self.adversaire.id,
+                                        pseudos=[self.auteur.display_name, self.adversaire.display_name])
                 except sqlite3.Error:
                     logging.exception("Création du duel impossible")
                     await interaction.followup.send("Création impossible. Réessaie.", ephemeral=True)
