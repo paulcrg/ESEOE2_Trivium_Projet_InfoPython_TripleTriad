@@ -1,5 +1,6 @@
 
 #Je vous ai pas enlevé les notations la famille no problem c'est cadeau
+#tsais le gars qui rajoute un commit un vendredi soir à 21h pour larp alors qu'il est sous thé matcha
 
 from jeu.carte import Carte
 
