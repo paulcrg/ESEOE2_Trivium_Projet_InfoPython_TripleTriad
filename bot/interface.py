@@ -5,7 +5,10 @@ import discord
 
 from bot.duels import ChoixAdversaire
 from bot.entrainement import Entrainement, consigne
-from bot.preparations import enregistrer_ia, retrouver
+from bot.preparations import parties_joueur, retrouver
+from bot.parties import Reprises, retourner, nouveau_plateau, bouton_lien
+from bot.catalogue import Catalogue
+from bot.visuels import CASSIS
 
 
 REGLES = (
@@ -23,15 +26,24 @@ REGLES = (
 
 def creer_embed_accueil():
     return discord.Embed(
-        title="Trivium • Triple Triad",
+        title="Trivium • Triple Triad", colour=CASSIS,
         description=(
-            "**Jouer** pour défier un membre ou préparer une partie contre l’IA.\n"
+            "**Jouer** pour défier un membre ou affronter l’IA.\n"
             "**Entraînement** pour essayer une capture sur le plateau."
         ),
     )
 
 
 async def afficher_preparation(interaction):
+    lignes = parties_joueur(interaction.guild_id, interaction.user.id)
+    actives = [ligne for ligne in lignes if ligne[4] < 9]
+    if len(actives) == 1 or len(lignes) == 1:
+        salon, message, *_ = (actives or lignes)[0]
+        await retourner(interaction, salon, message)
+        return
+    if lignes:
+        await interaction.response.send_message("Tes parties sur ce serveur", view=Reprises(lignes), ephemeral=True)
+        return
     preparation = retrouver(interaction.guild_id, interaction.user.id)
     if preparation is None:
         texte = "Tu n’as encore aucune préparation sur ce serveur. Commence avec /jouer."
@@ -40,36 +52,40 @@ async def afficher_preparation(interaction):
         mode = f"Duel avec <@{adversaire}>" if adversaire is not None else f"IA · {ia}"
         texte = (
             f"**Ta dernière préparation**\n{mode}\n"
-            "Le moteur de partie sera raccordé dans une prochaine version."
+            "Cette préparation date de l’ancienne version. Lance une partie avec /jouer."
         )
     await interaction.response.send_message(texte, ephemeral=True)
 
 
 class ChoixIA(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=180)
+        self.lancement = False
+
     @discord.ui.select(
         placeholder="Choisis la difficulté",
         options=[
-            discord.SelectOption(label="Facile", value="Facile (aléatoire)",
-                                 description="IA prévue : coups aléatoires"),
-            discord.SelectOption(label="Stratégique", value="Stratégique (Minimax)",
-                                 description="IA prévue : recherche Minimax"),
+            discord.SelectOption(label="Facile", value="Facile",
+                                 description="Joue un coup au hasard"),
+            discord.SelectOption(label="Stratégique", value="Stratégique",
+                                 description="Anticipe ta prochaine réponse"),
         ],
     )
     async def choisir(self, interaction, selection):
         niveau = selection.values[0]
-        try:
-            enregistrer_ia(interaction.guild_id, interaction.user.id, niveau)
-        except sqlite3.Error:
-            logging.exception("Échec de l’enregistrement du choix de l’IA")
-            await interaction.response.send_message(
-                "Enregistrement impossible. Tu peux réessayer.", ephemeral=True,
-            )
+        if self.lancement:
+            await interaction.response.send_message("Lancement déjà demandé.", ephemeral=True)
             return
-        await interaction.response.edit_message(
-            content=f"Préparation enregistrée : **IA · {niveau}**.\n"
-                    "Retrouve ce choix avec /reprendre. Le moteur IA sera raccordé ensuite.",
-            view=None,
-        )
+        self.lancement = True
+        await interaction.response.defer()
+        try:
+            message = await nouveau_plateau(interaction.channel, interaction.user.id, 0, niveau)
+        except (discord.HTTPException, sqlite3.Error):
+            self.lancement = False
+            logging.exception("Impossible d’ouvrir le plateau IA")
+            await interaction.followup.send("Échec du lancement. Vérifie /reprendre avant de réessayer.", ephemeral=True)
+            return
+        await interaction.edit_original_response(content="Ta partie est prête.", view=bouton_lien(message.jump_url))
         self.stop()
 
 
@@ -103,3 +119,7 @@ class MenuAccueil(discord.ui.View):
     @discord.ui.button(label="Reprendre", style=discord.ButtonStyle.secondary, custom_id="trivium:reprendre")
     async def reprendre(self, interaction, bouton):
         await afficher_preparation(interaction)
+
+    @discord.ui.button(label="Cartes", style=discord.ButtonStyle.secondary, custom_id="trivium:catalogue")
+    async def cartes(self, interaction, bouton):
+        await interaction.response.send_message("Choisis un niveau puis un plat.", view=Catalogue(), ephemeral=True)
