@@ -56,9 +56,9 @@ def presentation(partie, serveur=None):
         embed.add_field(name="Dernier tour", value=partie.dernier, inline=False)
     if partie.demandeur_revanche:
         embed.add_field(name="Revanche", value=f"<@{partie.demandeur_revanche}> propose de rejouer.")
-    embed.set_image(url="attachment://plateau.png")
+    embed.set_image(url="attachment://plateau.jpg")
     resume = ", ".join(f"{CASES[i]} {nom} · {pseudos[partie.camps[i]]}" for i, nom in enumerate(partie.plateau) if nom)
-    fichier = discord.File(image_plateau(partie, pseudos), filename="plateau.png",
+    fichier = discord.File(image_plateau(partie, pseudos), filename="plateau.jpg",
                            description=resume or "Grille vide de trois lignes et trois colonnes.")
     return dict(content=None, embed=embed, attachments=[fichier], view=vue,
                 allowed_mentions=discord.AllowedMentions.none())
@@ -127,9 +127,9 @@ def presentation_main(message, partie, camp, selection=None):
              for i, nom in enumerate(partie.plateau) if nom]
     cartes = [f"{i+1}. {nom} : {valeurs_chiffrees(partie.valeurs[nom])}" for i, nom in enumerate(main)]
     description = "Plateau : " + (", ".join(cases) or "vide") + ". Ta main : " + ", ".join(cartes)
-    fichier = discord.File(image, filename="main.png", description=description[:1024])
+    fichier = discord.File(image, filename="main.jpg", description=description[:1024])
     embed = discord.Embed(colour=CASSIS)
-    embed.set_image(url="attachment://main.png")
+    embed.set_image(url="attachment://main.jpg")
     vue = None
     if partie.coups == 9:
         texte = "La partie est terminée."

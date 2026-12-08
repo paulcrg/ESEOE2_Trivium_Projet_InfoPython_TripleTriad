@@ -120,12 +120,17 @@ def fond_partie():
         return fond.convert("RGB")
 
 
-def placer_carte(image, x, y, largeur, nom, valeurs, camp, etiquette, position=""):
+@lru_cache(maxsize=128)
+def tuile_de_jeu(largeur, nom, valeurs, camp, etiquette, position):
     # Même dessin pour la main et le plateau. Seule la taille change.
     tuile = Image.new("RGBA", TUILE)
     dessiner_carte(tuile, 0, 0, nom, valeurs, camp, etiquette, position)
     hauteur = round(largeur * TUILE[1] / TUILE[0])
-    tuile = tuile.resize((largeur, hauteur), Image.Resampling.LANCZOS)
+    return tuile.resize((largeur, hauteur), Image.Resampling.LANCZOS)
+
+
+def placer_carte(image, x, y, largeur, nom, valeurs, camp, etiquette, position=""):
+    tuile = tuile_de_jeu(largeur, nom, tuple(valeurs), camp, etiquette, position)
     image.paste(tuile, (x, y), tuile)
 
 
@@ -178,7 +183,10 @@ def image_plateau(partie, pseudos, camp_main=None, selection=None):
                     bas = 678 + round(largeur * TUILE[1] / TUILE[0])
                     dessin.rounded_rectangle((x-3, 675, x+largeur+2, bas+2), 14, outline="#F4D4E1", width=3)
                 placer_carte(image, x, 678, largeur, nom, partie.valeurs[nom], camp_main, f"Carte {i+1}")
-    return png(image)
+    fichier = BytesIO()
+    image.save(fichier, "JPEG", quality=92, subsampling=0)
+    fichier.seek(0)
+    return fichier
 
 
 def image_fiche(carte):

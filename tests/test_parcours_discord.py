@@ -77,7 +77,7 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         await main.children[2].callback(choix)
         reponse = choix.response.edit_message.await_args.kwargs
         self.assertEqual(reponse["view"].nom, partie.mains[0][2])
-        self.assertEqual(reponse["attachments"][0].filename, "main.png")
+        self.assertEqual(reponse["attachments"][0].filename, "main.jpg")
 
         retour = interaction(11, self.message)
         await reponse["view"].retour.callback(retour)

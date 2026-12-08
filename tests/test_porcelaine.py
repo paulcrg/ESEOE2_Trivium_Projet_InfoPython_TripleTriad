@@ -56,8 +56,9 @@ class Porcelaine(unittest.IsolatedAsyncioTestCase):
             with Image.open(image_plateau(partie, noms, camp)) as image:
                 couleur = ImageColor.getrgb(PORCELAINE[camp][0])
                 # Un point sur le bandeau de la première carte en main et de la carte posée.
-                self.assertEqual(image.getpixel((170, 689)), couleur)
-                self.assertEqual(image.getpixel((333 + camp*370, 147 + camp*312)), couleur)
+                for point in [(170, 689), (333 + camp*370, 147 + camp*312)]:
+                    pixel = image.getpixel(point)
+                    self.assertLessEqual(max(abs(a-b) for a, b in zip(pixel, couleur)), 3)
         with Image.open(image_plateau(partie, noms)) as publique:
             self.assertEqual(publique.size, (1040, 625))
 
