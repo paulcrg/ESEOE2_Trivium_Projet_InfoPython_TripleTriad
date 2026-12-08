@@ -134,6 +134,11 @@ def placer_carte(image, x, y, largeur, nom, valeurs, camp, etiquette, position="
     image.paste(tuile, (x, y), tuile)
 
 
+def titre_partie(partie, pseudos):
+    duel = " vs ".join(pseudos)
+    return f"{duel} ({partie.niveau_ia})" if partie.niveau_ia else duel
+
+
 def image_plateau(partie, pseudos, camp_main=None):
     if camp_main is None:
         image = fond_partie().crop((0, 0, 1040, 625))
@@ -144,8 +149,8 @@ def image_plateau(partie, pseudos, camp_main=None):
     statut = "FIN" if partie.coups == 9 else "TOUR"
     dessin.text((1008, 28), statut, font=police(15, True), fill="#F4D4E1", anchor="rm")
     dessin.text((1008, 59), f"{tour:02} / 09", font=police(27, True), fill=IVOIRE, anchor="rm")
-    noms = [abreger(nom, police(22, True), 315) for nom in pseudos]
-    dessin.text((29, 113), "  vs  ".join(noms), font=police(22, True), fill=IVOIRE, anchor="lm")
+    noms = [abreger(nom, police(22, True), 245 if partie.niveau_ia else 315) for nom in pseudos]
+    dessin.text((29, 113), titre_partie(partie, noms), font=police(22, True), fill=IVOIRE, anchor="lm")
     for numero in range(9):
         x = 770 + numero * 27
         couleur = "#735269"

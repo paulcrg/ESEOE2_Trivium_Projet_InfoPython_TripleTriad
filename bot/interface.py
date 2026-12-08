@@ -6,7 +6,7 @@ import discord
 from bot.duels import ChoixAdversaire
 from bot.entrainement import ouvrir_entrainement
 from bot.preparations import lire_partie, parties_joueur, retrouver
-from bot.parties import Reprises, retourner, nouveau_plateau, ouvrir_main, verrou
+from bot.parties import Reprises, retourner, creer_solo, ouvrir_main, verrou
 from bot.catalogue import Catalogue
 from bot.visuels import CASSIS
 
@@ -76,17 +76,19 @@ class ChoixIA(discord.ui.View):
     async def choisir(self, interaction, selection):
         niveau = selection.values[0]
         if self.lancement:
-            await interaction.response.send_message("Lancement déjà demandé.", ephemeral=True)
+            await interaction.response.defer()
             return
         self.lancement = True
-        await interaction.response.defer()
+        if interaction.message.flags.ephemeral:
+            await interaction.response.defer()
+        else:
+            await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            message = await nouveau_plateau(interaction.channel, interaction.user.id, 0, niveau,
-                                            pseudos=[interaction.user.display_name, "Trivium"])
+            message = creer_solo(interaction, niveau)
         except (discord.HTTPException, sqlite3.Error):
             self.lancement = False
             logging.exception("Impossible d’ouvrir le plateau IA")
-            await interaction.followup.send("Échec du lancement. Vérifie /reprendre avant de réessayer.", ephemeral=True)
+            await interaction.edit_original_response(content="Échec du lancement. Choisis à nouveau une difficulté.", view=self)
             return
         async with verrou(message.id):
             await ouvrir_main(interaction, message, lire_partie(message.id))
@@ -110,7 +112,10 @@ class MenuAccueil(discord.ui.View):
 
     @discord.ui.button(label="Jouer", style=discord.ButtonStyle.success, custom_id="trivium:jouer")
     async def jouer(self, interaction, bouton):
-        await interaction.response.send_message("Contre qui veux-tu jouer ?", view=ChoixMode(), ephemeral=True)
+        if interaction.message.flags.ephemeral:
+            await interaction.response.edit_message(content="Contre qui veux-tu jouer ?", embed=None, view=ChoixMode())
+        else:
+            await interaction.response.send_message("Contre qui veux-tu jouer ?", view=ChoixMode(), ephemeral=True)
 
     @discord.ui.button(label="Règles du jeu", style=discord.ButtonStyle.secondary, custom_id="trivium:regles")
     async def regles(self, interaction, bouton):

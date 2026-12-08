@@ -10,6 +10,7 @@ from jeu.plateau import DIRECTIONS, Plateau
 from jeu.noms import ANCIENS_NOMS
 
 CASES = tuple(f"{ligne}{colonne}" for ligne in "ABC" for colonne in (1, 2, 3))
+NOM_BOT = "Trivium Bot"
 COTES = ("haut", "droite", "bas", "gauche")
 
 
@@ -25,6 +26,8 @@ class Manche:
     demandeur_revanche: int | None = None
 
     pseudos: list[str] | None = None
+
+    solo_prive: bool = False
 
     @classmethod
     def nouvelle(cls, premier, second, niveau_ia=""):
@@ -45,6 +48,12 @@ class Manche:
             partie.plateau = [changements.get(n, n) for n in partie.plateau]
             for ancien, nouveau in changements.items():
                 partie.dernier = partie.dernier.replace(ancien, nouveau)
+        if 0 in partie.joueurs:
+            partie.dernier = "\n".join(
+                ligne.replace("Trivium pose ", f"{NOM_BOT} pose ", 1)
+                if ligne.startswith("Trivium pose ") else ligne
+                for ligne in partie.dernier.split("\n")
+            )
         return partie
 
     def sauvegarde(self):
@@ -63,7 +72,7 @@ class Manche:
 
     def nom_joueur(self, camp):
         identifiant = self.joueurs[camp]
-        return f"<@{identifiant}>" if identifiant else "Trivium"
+        return f"<@{identifiant}>" if identifiant else NOM_BOT
 
     def carte_du_camp(self, nom, camp):
         return Carte(nom, *self.valeurs[nom], proprietaire=str(camp))

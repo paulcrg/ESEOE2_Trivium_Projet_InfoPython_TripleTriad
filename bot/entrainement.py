@@ -33,7 +33,7 @@ def plateau_tutoriel(pseudo, nom=None, case=None, capture=False):
     if case is not None:
         i = CASES.index(case)
         cartes[i], camps[i] = nom, 0
-    fichier = discord.File(image_grille(cartes, {**CARTES, "Baguette": GARDE}, camps, [pseudo, "Trivium"]),
+    fichier = discord.File(image_grille(cartes, {**CARTES, "Baguette": GARDE}, camps, [pseudo, "Trivium Bot"]),
                            filename="exercice.png")
     embed = discord.Embed(title="Trivium · Entraînement", colour=CASSIS)
     embed.set_image(url="attachment://exercice.png")
