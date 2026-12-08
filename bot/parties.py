@@ -118,6 +118,46 @@ async def nouveau_plateau(salon, premier, second, niveau="", origine=None, pseud
     return message
 
 
+def presentation_main(message, partie, camp, selection=None):
+    """Le fichier contient seulement les cartes du joueur qui a ouvert sa main."""
+    main = partie.mains[camp]
+    pseudos = noms_plateau(partie, message.guild)
+    image = image_plateau(partie, pseudos, camp, selection)
+    cases = [f"{CASES[i]} : {nom} ({pseudos[partie.camps[i]]})"
+             for i, nom in enumerate(partie.plateau) if nom]
+    cartes = [f"{i+1}. {nom} : {valeurs_chiffrees(partie.valeurs[nom])}" for i, nom in enumerate(main)]
+    description = "Plateau : " + (", ".join(cases) or "vide") + ". Ta main : " + ", ".join(cartes)
+    fichier = discord.File(image, filename="main.png", description=description[:1024])
+    embed = discord.Embed(colour=CASSIS)
+    embed.set_image(url="attachment://main.png")
+    vue = None
+    if partie.coups == 9:
+        texte = "La partie est terminée."
+    elif partie.tour != camp:
+        texte = "Ton adversaire est en train de jouer."
+    elif selection is None:
+        texte = f"Tour {partie.coups+1}/9 · Choisis un plat sous ta main."
+        vue = MainPrivee(message, partie, camp)
+    else:
+        texte = f"**{selection}** · {valeurs_chiffrees(partie.valeurs[selection])}\nChoisis une case libre."
+        vue = CasesPrivees(message, partie, partie.joueurs[camp], selection)
+    return texte, embed, fichier, vue
+
+
+async def changer_selection(interaction, message, joueur, coups, selection=None):
+    if interaction.user.id != joueur:
+        await interaction.response.send_message("Cette main appartient à un autre joueur.", ephemeral=True)
+        return
+    partie = base.lire_partie(message.id)
+    if partie is None or partie.coups != coups:
+        await interaction.response.edit_message(content="Le tour a changé. Rouvre ta main.",
+                                                embed=None, attachments=[], view=None)
+        return
+    camp = partie.joueurs.index(joueur)
+    texte, embed, fichier, vue = presentation_main(message, partie, camp, selection)
+    await interaction.response.edit_message(content=texte, embed=embed, attachments=[fichier], view=vue)
+
+
 class CasesPrivees(discord.ui.View):
     def __init__(self, message, partie, joueur, nom):
         super().__init__(timeout=300)
@@ -132,6 +172,11 @@ class CasesPrivees(discord.ui.View):
             bouton.callback = placer
             self.add_item(bouton)
 
+    @discord.ui.button(label="Changer de carte", row=3)
+    async def retour(self, interaction, bouton):
+        await changer_selection(interaction, self.message, self.joueur, self.tour)
+        self.stop()
+
     async def poser(self, interaction, case):
         if interaction.user.id != self.joueur:
             await interaction.response.send_message("Cette main appartient à un autre joueur.", ephemeral=True)
@@ -145,7 +190,7 @@ class CasesPrivees(discord.ui.View):
             try:
                 partie = base.modifier_partie(self.message.id, appliquer)
             except ValueError as erreur:
-                await interaction.edit_original_response(content=str(erreur), view=None)
+                await interaction.edit_original_response(content=str(erreur), embed=None, attachments=[], view=None)
                 return
             try:
                 partie = await retrouver_pseudos(self.message, partie)
@@ -153,25 +198,22 @@ class CasesPrivees(discord.ui.View):
                 texte = f"**{self.nom}** posée en **{CASES[case]}**."
             except discord.HTTPException:
                 texte = "Coup enregistré. Utilise /reprendre pour rafraîchir le plateau."
-            await interaction.edit_original_response(content=texte, view=None)
+            await interaction.edit_original_response(content=texte, embed=None, attachments=[], view=None)
             self.stop()
 
 
 class MainPrivee(discord.ui.View):
     def __init__(self, message, partie, camp):
         super().__init__(timeout=300)
-        menu = discord.ui.Select(placeholder="Choisis la carte à poser", options=[
-            discord.SelectOption(label=nom, description=valeurs_chiffrees(partie.valeurs[nom]))
-            for nom in partie.mains[camp]])
-        async def choisir(interaction):
-            nom = menu.values[0]
-            vue = CasesPrivees(message, partie, partie.joueurs[camp], nom)
-            await interaction.response.edit_message(
-                content=f"**{nom}** · {valeurs_chiffrees(partie.valeurs[nom])}\nChoisis une case libre.",
-                view=vue)
-            self.stop()
-        menu.callback = choisir
-        self.add_item(menu)
+        for numero, nom in enumerate(partie.mains[camp], start=1):
+            bouton = discord.ui.Button(label=f"{numero} · {nom}", row=0)
+
+            async def choisir(interaction, plat=nom):
+                await changer_selection(interaction, message, partie.joueurs[camp], partie.coups, plat)
+                self.stop()
+
+            bouton.callback = choisir
+            self.add_item(bouton)
 
 
 class Plateau(discord.ui.View):
@@ -185,16 +227,11 @@ class Plateau(discord.ui.View):
             await interaction.response.send_message("Cette main est réservée aux joueurs.", ephemeral=True)
             return
         camp = partie.joueurs.index(interaction.user.id)
-        texte = "\n".join(f"**{nom}** · {valeurs_chiffrees(partie.valeurs[nom])}" for nom in partie.mains[camp])
-        vue = None
-        if partie.coups < 9 and partie.tour == camp:
-            vue = MainPrivee(interaction.message, partie, camp)
-        else:
-            texte += "\nLa partie est terminée." if partie.coups == 9 else "\nTon adversaire est en train de jouer."
+        texte, embed, fichier, vue = presentation_main(interaction.message, partie, camp)
         if vue is None:
-            await interaction.response.send_message(texte, ephemeral=True)
+            await interaction.response.send_message(texte, embed=embed, file=fichier, ephemeral=True)
         else:
-            await interaction.response.send_message(texte, view=vue, ephemeral=True)
+            await interaction.response.send_message(texte, embed=embed, file=fichier, view=vue, ephemeral=True)
 
 
 class Fin(discord.ui.View):

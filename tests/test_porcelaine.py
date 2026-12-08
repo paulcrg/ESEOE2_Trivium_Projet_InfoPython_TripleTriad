@@ -44,6 +44,23 @@ class Porcelaine(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restauree.valeurs["Croque-monsieur"], [5,5,3,3])
         self.assertEqual(Manche.restaurer(restauree.sauvegarde()), restauree)
 
+    def test_main_privee_et_plateau_ont_le_meme_bandeau(self):
+        from PIL import Image, ImageColor
+        from bot.visuels import PORCELAINE, image_plateau
+
+        partie = Manche.nouvelle(11, 22)
+        for camp in (0, 1):
+            partie.jouer(partie.joueurs[camp], partie.mains[camp][0], camp * 8)
+        noms = ["Paul", "Philippe"]
+        for camp in (0, 1):
+            with Image.open(image_plateau(partie, noms, camp)) as image:
+                couleur = ImageColor.getrgb(PORCELAINE[camp][0])
+                # Un point sur le bandeau de la première carte en main et de la carte posée.
+                self.assertEqual(image.getpixel((170, 689)), couleur)
+                self.assertEqual(image.getpixel((333 + camp*370, 147 + camp*312)), couleur)
+        with Image.open(image_plateau(partie, noms)) as publique:
+            self.assertEqual(publique.size, (1040, 625))
+
     def test_changement_de_camp_visible_en_entrainement(self):
         from PIL import Image
         from bot.visuels import ESPACE, MARGE, PORCELAINE, TUILE

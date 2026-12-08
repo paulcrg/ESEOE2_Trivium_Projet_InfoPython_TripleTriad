@@ -64,6 +64,31 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         vue = relance.followup.send.await_args.kwargs["view"]
         self.assertTrue(vue.children[0].url.endswith("/1/2/100"))
 
+    async def test_boutons_main_selection_retour_et_ancien_tour(self):
+        partie = Manche.nouvelle(11, 22)
+        base.creer_partie(100, 1, 2, partie)
+        main = MainPrivee(self.message, partie, 0)
+        self.assertEqual(len(main.children), 5)
+        for i, bouton in enumerate(main.children):
+            self.assertEqual(bouton.label, f"{i+1} · {partie.mains[0][i]}")
+            self.assertEqual(bouton.row, 0)
+
+        choix = interaction(11, self.message)
+        await main.children[2].callback(choix)
+        reponse = choix.response.edit_message.await_args.kwargs
+        self.assertEqual(reponse["view"].nom, partie.mains[0][2])
+        self.assertEqual(reponse["attachments"][0].filename, "main.png")
+
+        retour = interaction(11, self.message)
+        await reponse["view"].retour.callback(retour)
+        self.assertIsInstance(retour.response.edit_message.await_args.kwargs["view"], MainPrivee)
+        self.assertEqual(base.lire_partie(100).coups, 0)
+        base.modifier_partie(100, lambda p: p.jouer_tour(11, p.mains[0][0], 4))
+        perime = interaction(11, self.message)
+        await main.children[2].callback(perime)
+        self.assertIsNone(perime.response.edit_message.await_args.kwargs["view"])
+        self.assertEqual(base.lire_partie(100).coups, 1)
+
     async def test_fin_revanche_et_consentement(self):
         partie = Manche.nouvelle(11, 22)
         while partie.coups < 9:
@@ -93,7 +118,7 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
             partie.jouer_tour(22, "B", 4)
 
     def test_ia_et_reprise_apres_chaque_coup(self):
-        for i, niveau in enumerate(("Facile", "Stratégique"), 1):
+        for i, niveau in enumerate(("Facile", "Tactique", "Stratégique"), 1):
             partie = Manche.nouvelle(11, 0, niveau)
             base.creer_partie(i, 1, 2, partie)
             for attendu in (2, 4, 6, 8, 9):
