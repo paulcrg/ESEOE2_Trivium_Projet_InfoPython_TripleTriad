@@ -45,8 +45,8 @@ class Porcelaine(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(Manche.restaurer(restauree.sauvegarde()), restauree)
 
     def test_main_privee_et_plateau_ont_le_meme_bandeau(self):
-        from PIL import Image, ImageColor
-        from bot.visuels import PORCELAINE, image_plateau
+        from PIL import Image, ImageColor, ImageStat
+        from bot.visuels import IVOIRE, PORCELAINE, image_plateau
 
         partie = Manche.nouvelle(11, 22)
         for camp in (0, 1):
@@ -55,10 +55,11 @@ class Porcelaine(unittest.IsolatedAsyncioTestCase):
         for camp in (0, 1):
             with Image.open(image_plateau(partie, noms, camp)) as image:
                 couleur = ImageColor.getrgb(PORCELAINE[camp][0])
-                # Un point sur le bandeau de la première carte en main et de la carte posée.
-                for point in [(170, 689), (333 + camp*370, 147 + camp*312)]:
-                    pixel = image.getpixel(point)
-                    self.assertLessEqual(max(abs(a-b) for a, b in zip(pixel, couleur)), 3)
+                # Médiane sur un aplat pour éviter les variations d’un pixel dues au JPEG.
+                for x, y, attendu in [(60, 685, couleur), (265 + camp*370, 148 + camp*312, couleur),
+                                      (195, 690, ImageColor.getrgb(IVOIRE))]:
+                    mediane = ImageStat.Stat(image.crop((x, y, x+5, y+3))).median
+                    self.assertLessEqual(max(abs(a-b) for a, b in zip(mediane, attendu)), 8)
         with Image.open(image_plateau(partie, noms)) as publique:
             self.assertEqual(publique.size, (1040, 625))
 
@@ -66,8 +67,8 @@ class Porcelaine(unittest.IsolatedAsyncioTestCase):
         from PIL import Image
         from bot.visuels import ESPACE, MARGE, PORCELAINE, TUILE
         from PIL.ImageColor import getrgb
-        x = MARGE + TUILE[0] + ESPACE + 110
-        y = MARGE + TUILE[1] + ESPACE + 5
+        x = MARGE + TUILE[0] + ESPACE + 30
+        y = MARGE + TUILE[1] + ESPACE + 8
         for capture, camp in ((False, 1), (True, 0)):
             _, fichier = plateau_tutoriel("Éloïse", "Croissant", "B1", capture)
             with Image.open(fichier.fp) as rendu:
