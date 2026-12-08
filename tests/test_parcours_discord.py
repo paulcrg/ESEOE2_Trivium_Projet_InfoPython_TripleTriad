@@ -40,7 +40,7 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         base.initialiser()
         base.initialiser_parties()
         self.message = SimpleNamespace(id=100, guild=SimpleNamespace(id=1),
-            channel=SimpleNamespace(id=2, send=AsyncMock()), edit=AsyncMock())
+            channel=SimpleNamespace(id=2, guild=SimpleNamespace(id=1), send=AsyncMock()), edit=AsyncMock())
 
     async def test_duel_main_privee_et_double_clic(self):
         demande = Invitation(1, SimpleNamespace(id=11, display_name="Éloïse"), SimpleNamespace(id=22, display_name="Paul"))
@@ -72,8 +72,8 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         relance = interaction(11, self.message)
         relance.client.get_partial_messageable.return_value.get_partial_message.return_value = self.message
         await afficher_preparation(relance)
-        vue = relance.followup.send.await_args.kwargs["view"]
-        self.assertTrue(vue.children[0].url.endswith("/1/2/100"))
+        relance.followup.send.assert_not_awaited()
+        self.assertIsInstance(relance.edit_original_response.await_args.kwargs["view"], Attente)
 
     async def test_boutons_main_selection_retour_et_ancien_tour(self):
         partie = Manche.nouvelle(11, 22)
@@ -151,6 +151,22 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         self.assertIn("–", ecran.edit_original_response.await_args.kwargs["content"])
         self.message.channel.send.assert_not_awaited()
         self.assertEqual(self.message.edit.await_count, 5)
+
+    async def test_lancement_ia_ouvre_la_main_dans_le_menu_prive(self):
+        from bot.interface import ChoixIA
+
+        self.message.channel.send.return_value = self.message
+        clic = interaction(11, self.message)
+        clic.user.display_name = "Paul"
+        choix = ChoixIA()
+        choix.choisir._values = ["Tactique"]
+        await choix.choisir.callback(clic)
+        self.message.channel.send.assert_awaited_once()
+        public = self.message.channel.send.await_args.kwargs
+        self.assertEqual(public["files"][0].filename, "plateau.jpg")
+        self.message.edit.assert_not_awaited()
+        self.assertIsInstance(clic.edit_original_response.await_args.kwargs["view"], MainPrivee)
+        clic.followup.send.assert_not_awaited()
 
     async def test_fin_revanche_et_consentement(self):
         partie = Manche.nouvelle(11, 22)

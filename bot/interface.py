@@ -5,8 +5,8 @@ import discord
 
 from bot.duels import ChoixAdversaire
 from bot.entrainement import ouvrir_entrainement
-from bot.preparations import parties_joueur, retrouver
-from bot.parties import Reprises, retourner, nouveau_plateau, bouton_lien
+from bot.preparations import lire_partie, parties_joueur, retrouver
+from bot.parties import Reprises, retourner, nouveau_plateau, ouvrir_main, verrou
 from bot.catalogue import Catalogue
 from bot.visuels import CASSIS
 
@@ -88,7 +88,8 @@ class ChoixIA(discord.ui.View):
             logging.exception("Impossible d’ouvrir le plateau IA")
             await interaction.followup.send("Échec du lancement. Vérifie /reprendre avant de réessayer.", ephemeral=True)
             return
-        await interaction.edit_original_response(content="Ta partie est prête.", view=bouton_lien(message.jump_url))
+        async with verrou(message.id):
+            await ouvrir_main(interaction, message, lire_partie(message.id))
         self.stop()
 
 

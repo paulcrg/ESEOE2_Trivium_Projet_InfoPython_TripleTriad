@@ -133,12 +133,17 @@ async def ouvrir_partie(message, premier, second, niveau="", origine=None, pseud
 
 
 async def nouveau_plateau(salon, premier, second, niveau="", origine=None, pseudos=None):
-    message = await salon.send("Distribution des cartes…")
+    partie = Manche.nouvelle(premier, second, niveau)
+    partie.pseudos = pseudos
+    serveur = salon.guild
+    image = await asyncio.to_thread(image_plateau, partie, noms_plateau(partie, serveur))
+    rendu = presentation(partie, serveur, image)
+    fichiers = rendu.pop("attachments")
+    message = await salon.send(files=fichiers, **rendu)
     try:
-        await ouvrir_partie(message, premier, second, niveau, origine, pseudos)
+        base.creer_partie(message.id, serveur.id, salon.id, partie, origine)
     except Exception:
-        if base.lire_partie(message.id) is None:
-            await message.delete()
+        await message.delete()
         raise
     return message
 
@@ -396,7 +401,7 @@ class Reprises(discord.ui.View):
         choix = discord.ui.Select(placeholder="Choisis une partie", options=options)
         async def choisir(interaction):
             salon, message = map(int, choix.values[0].split("/"))
-            await retourner(interaction, salon, message)
+            await retourner(interaction, salon, message, depuis_liste=True)
         choix.callback = choisir
         self.add_item(choix)
         for suivant, label in ((page-1, "Précédent"), (page+1, "Suivant")):
@@ -408,16 +413,23 @@ class Reprises(discord.ui.View):
                 self.add_item(bouton)
 
 
-async def retourner(interaction, salon, message):
-    await interaction.response.defer(ephemeral=True, thinking=True)
+async def retourner(interaction, salon, message, depuis_liste=False):
+    if depuis_liste:
+        await interaction.response.defer()
+    else:
+        await interaction.response.defer(ephemeral=True, thinking=True)
     canal = interaction.client.get_partial_messageable(salon, guild_id=interaction.guild_id)
+    plateau = canal.get_partial_message(message)
     async with verrou(message):
+        partie = base.lire_partie(message)
+        if partie is None or interaction.user.id not in partie.joueurs:
+            await interaction.edit_original_response(content="Partie introuvable.", view=None)
+            return
         try:
-            await actualiser(canal.get_partial_message(message))
+            await actualiser(plateau)
         except discord.NotFound:
-            await interaction.followup.send("Le message du plateau a été supprimé.", ephemeral=True)
+            await interaction.edit_original_response(content="Le plateau de cette partie a été supprimé.", view=None)
             return
         except discord.HTTPException:
-            logging.warning("Rafraîchissement du plateau impossible", exc_info=True)
-    await interaction.followup.send("Voici ton plateau.", ephemeral=True,
-                                   view=bouton_lien(lien(interaction.guild_id, salon, message)))
+            logging.warning("Impossible de rafraîchir le plateau public", exc_info=True)
+        await ouvrir_main(interaction, plateau, partie)
