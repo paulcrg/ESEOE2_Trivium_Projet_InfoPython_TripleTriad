@@ -152,6 +152,28 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         self.message.channel.send.assert_not_awaited()
         self.assertEqual(self.message.edit.await_count, 5)
 
+    async def test_main_adverse_fermee_pendant_la_pose(self):
+        import discord
+        from bot.parties import _mains_ouvertes
+
+        partie = Manche.nouvelle(11, 22)
+        base.creer_partie(100, 1, 2, partie)
+        attente = interaction(22, self.message)
+        await Plateau().main.callback(attente)
+        attente.edit_original_response.side_effect = discord.NotFound(
+            SimpleNamespace(status=404, reason="Not Found"), "Message privé fermé")
+        cases = CasesPrivees(self.message, partie, 11, partie.mains[0][0])
+        pose = interaction(11, self.message)
+        await cases.poser(pose, 4)
+        self.assertNotIn((100, 22), _mains_ouvertes)
+        self.assertIsInstance(pose.edit_original_response.await_args.kwargs["view"], Attente)
+        self.assertEqual(base.lire_partie(100).coups, 1)
+        self.message.edit.assert_awaited_once()
+        reprise = interaction(22, self.message)
+        reprise.client.get_partial_messageable.return_value.get_partial_message.return_value = self.message
+        await afficher_preparation(reprise)
+        self.assertIsInstance(reprise.edit_original_response.await_args.kwargs["view"], MainPrivee)
+
     async def test_lancement_ia_ouvre_la_main_dans_le_menu_prive(self):
         from bot.interface import ChoixIA
 

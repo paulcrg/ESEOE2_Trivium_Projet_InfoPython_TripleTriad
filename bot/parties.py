@@ -122,6 +122,7 @@ async def actualiser(message):
                      url=lien(message.guild.id, message.channel.id, suite[0])))
         rendu["embed"].remove_field(1)
     await message.edit(**rendu)
+    return partie
 
 
 async def ouvrir_partie(message, premier, second, niveau="", origine=None, pseudos=None):
@@ -258,9 +259,11 @@ async def mettre_a_jour_ecrans(message, partie, interaction):
     async def prive(joueur, reponse):
         try:
             await afficher_main(reponse, message, partie, joueur)
-        except discord.HTTPException:
+        except (discord.NotFound, discord.Forbidden):
             oublier_main((message.id, joueur))
-            logging.info("Écran privé indisponible pour la partie %s", message.id)
+        except discord.HTTPException:
+            # Au prochain clic, la vue relira le coup déjà enregistré en base.
+            logging.warning("Mise à jour de la main impossible pour la partie %s", message.id, exc_info=True)
 
     mises_a_jour = [public(), prive(interaction.user.id, interaction)]
     for joueur in partie.joueurs:
@@ -426,7 +429,7 @@ async def retourner(interaction, salon, message, depuis_liste=False):
             await interaction.edit_original_response(content="Partie introuvable.", view=None)
             return
         try:
-            await actualiser(plateau)
+            partie = await actualiser(plateau)
         except discord.NotFound:
             await interaction.edit_original_response(content="Le plateau de cette partie a été supprimé.", view=None)
             return
