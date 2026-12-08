@@ -67,6 +67,8 @@ class ChoixIA(discord.ui.View):
         options=[
             discord.SelectOption(label="Facile", value="Facile",
                                  description="Joue un coup au hasard"),
+            discord.SelectOption(label="Tactique", value="Tactique",
+                                 description="Cherche le coup qui capture le plus de cartes"),
             discord.SelectOption(label="Stratégique", value="Stratégique",
                                  description="Anticipe ta prochaine réponse"),
         ],

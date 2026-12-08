@@ -83,14 +83,13 @@ class Plateau:
             raise ValueError(f"La case {self.nom_position(ligne, colonne)} est déjà occupée.")
 
         self.cases[ligne][colonne] = carte
-        return self._capturer(carte, ligne, colonne)
+        capturees = self.captures_possibles(carte, ligne, colonne)
+        for voisine in capturees:
+            voisine.proprietaire = carte.proprietaire
+        return capturees
 
-    def _capturer(self, carte: Carte, ligne: int, colonne: int) -> list[Carte]:
-        """
-        Règle de base : pour chaque voisin ADVERSE, si mon côté est STRICTEMENT
-        plus grand que le côté en face, la carte voisine change de camp.
-        (Une égalité ou un côté plus faible ne change rien.)
-        """
+    def captures_possibles(self, carte, ligne, colonne):
+        """Les voisins que cette carte peut retourner, sans modifier le plateau."""
         capturees = []
         for dl, dc, mon_cote, son_cote in DIRECTIONS:
             l, c = ligne + dl, colonne + dc
@@ -100,7 +99,6 @@ class Plateau:
             if voisine is None or voisine.proprietaire == carte.proprietaire:
                 continue
             if getattr(carte, mon_cote) > getattr(voisine, son_cote):
-                voisine.proprietaire = carte.proprietaire
                 capturees.append(voisine)
         return capturees
 

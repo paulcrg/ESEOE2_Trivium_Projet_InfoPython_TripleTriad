@@ -3,7 +3,7 @@ from __future__ import annotations
 import random
 
 from jeu.carte import Carte
-from jeu.plateau import DIRECTIONS, TAILLE, Plateau
+from jeu.plateau import Plateau
 
 
 class BotRandom:
@@ -22,30 +22,6 @@ class BotRandom:
         
         """
         self._rng: random.Random = random.Random(seed)
-
-    def _compter_captures(
-        self,
-        plateau: Plateau,
-        carte: Carte,
-        ligne: int,
-        colonne: int,
-    ) -> int:
-
-        captures: int = 0
-        for dl, dc, mon_cote, son_cote in DIRECTIONS:
-            l: int = ligne + dl
-            c: int = colonne + dc
-            if not (0 <= l < TAILLE and 0 <= c < TAILLE):
-                continue
-
-            voisine: Carte | None = plateau.obtenir_carte(l, c)
-            if voisine is None or voisine.proprietaire == carte.proprietaire:
-                continue
-
-            if getattr(carte, mon_cote) > getattr(voisine, son_cote):
-                captures += 1
-
-        return captures
 
     def choisir_coup_coordonnees(
         self,
@@ -71,7 +47,7 @@ class BotRandom:
                 coup = (index_carte, ligne, colonne)
                 coups_legaux.append(coup)
 
-                gain = self._compter_captures(plateau, carte, ligne, colonne)
+                gain = len(plateau.captures_possibles(carte, ligne, colonne))
                 if gain > meilleur_gain:
                     meilleur_gain = gain
                     meilleurs_coups = [coup]
