@@ -1,5 +1,6 @@
 import asyncio
 import tempfile
+from datetime import datetime, timedelta, timezone
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,17 +15,22 @@ from bot.duels import Invitation
 from bot.entrainement import resultat
 from bot.interface import MenuAccueil, afficher_preparation
 from bot.manche import Manche
-from bot.parties import CasesPrivees, Fin, MainPrivee, Plateau, presentation
+from bot.parties import Attente, CasesPrivees, Fin, MainPrivee, Plateau, presentation
 
 
 def interaction(joueur, message):
     return SimpleNamespace(user=SimpleNamespace(id=joueur), message=message, guild_id=1,
                            channel_id=2, channel=message.channel, response=AsyncMock(),
-                           followup=AsyncMock(), edit_original_response=AsyncMock(), client=MagicMock())
+                           followup=AsyncMock(), edit_original_response=AsyncMock(), delete_original_response=AsyncMock(),
+                           expires_at=datetime.now(timezone.utc) + timedelta(minutes=15), client=MagicMock())
 
 
 class Parcours(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        from bot.parties import _mains_ouvertes
+        sessions = patch.dict(_mains_ouvertes, clear=True)
+        sessions.start()
+        self.addCleanup(sessions.stop)
         temporaire = tempfile.TemporaryDirectory()
         self.addCleanup(temporaire.cleanup)
         chemin = Path(temporaire.name) / "trivium.sqlite3"
@@ -48,11 +54,16 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         for joueur, peut_jouer in ((11, True), (22, False), (99, False)):
             it = interaction(joueur, self.message)
             await Plateau().main.callback(it)
-            reponse = it.response.send_message.await_args
-            self.assertTrue(reponse.kwargs["ephemeral"])
-            self.assertEqual(isinstance(reponse.kwargs.get("view"), MainPrivee), peut_jouer)
             if joueur == 99:
+                reponse = it.response.send_message.await_args
+                self.assertTrue(reponse.kwargs["ephemeral"])
                 self.assertNotIn(partie.mains[0][0], reponse.args[0])
+            else:
+                it.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+                reponse = it.edit_original_response.await_args
+                self.assertIsInstance(reponse.kwargs["view"], MainPrivee if peut_jouer else Attente)
+                self.assertNotIn(partie.mains[1-partie.joueurs.index(joueur)][0],
+                                 reponse.kwargs["attachments"][0].description)
         cases = CasesPrivees(self.message, partie, 11, partie.mains[0][0])
         await asyncio.gather(*(cases.poser(interaction(11, self.message), 4) for _ in range(2)))
         self.assertEqual(base.lire_partie(100).coups, 1)
@@ -77,7 +88,8 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         await main.children[2].callback(choix)
         reponse = choix.response.edit_message.await_args.kwargs
         self.assertEqual(reponse["view"].nom, partie.mains[0][2])
-        self.assertEqual(reponse["attachments"][0].filename, "main.jpg")
+        self.assertNotIn("attachments", reponse)
+        self.assertNotIn("embed", reponse)
 
         retour = interaction(11, self.message)
         await reponse["view"].retour.callback(retour)
@@ -86,8 +98,59 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         base.modifier_partie(100, lambda p: p.jouer_tour(11, p.mains[0][0], 4))
         perime = interaction(11, self.message)
         await main.children[2].callback(perime)
-        self.assertIsNone(perime.response.edit_message.await_args.kwargs["view"])
+        self.assertIsInstance(perime.edit_original_response.await_args.kwargs["view"], Attente)
         self.assertEqual(base.lire_partie(100).coups, 1)
+
+    async def test_tour_suivant_dans_les_deux_mains_deja_ouvertes(self):
+        partie = Manche.nouvelle(11, 22)
+        base.creer_partie(100, 1, 2, partie)
+        ecrans = {}
+        for joueur in partie.joueurs:
+            ecrans[joueur] = interaction(joueur, self.message)
+            await Plateau().main.callback(ecrans[joueur])
+        for tour in range(9):
+            joueur = partie.joueurs[tour % 2]
+            adversaire = partie.joueurs[1 - tour % 2]
+            vue = ecrans[joueur].edit_original_response.await_args.kwargs["view"]
+            self.assertIsInstance(vue, MainPrivee)
+            choix = interaction(joueur, self.message)
+            await vue.children[0].callback(choix)
+            options = choix.response.edit_message.await_args.kwargs
+            self.assertNotIn("attachments", options)
+            cases = options["view"]
+            clic = interaction(joueur, self.message)
+            await cases.poser(clic, tour)
+            ecrans[joueur] = clic
+            clic.followup.send.assert_not_awaited()
+            clic.response.send_message.assert_not_awaited()
+            autre = ecrans[adversaire].edit_original_response.await_args.kwargs
+            if tour < 8:
+                self.assertIsInstance(autre["view"], MainPrivee)
+            else:
+                self.assertIn("–", autre["content"])
+            self.assertEqual(base.lire_partie(100).coups, tour + 1)
+        self.message.channel.send.assert_not_awaited()
+        self.assertEqual(self.message.edit.await_count, 9)
+
+    async def test_toute_la_partie_ia_depuis_la_meme_main(self):
+        partie = Manche.nouvelle(11, 0, "Stratégique")
+        base.creer_partie(100, 1, 2, partie)
+        ecran = interaction(11, self.message)
+        await Plateau().main.callback(ecran)
+        for _ in range(5):
+            main = ecran.edit_original_response.await_args.kwargs["view"]
+            choix = interaction(11, self.message)
+            await main.children[0].callback(choix)
+            cases = choix.response.edit_message.await_args.kwargs["view"]
+            case = base.lire_partie(100).plateau.index(None)
+            ecran = interaction(11, self.message)
+            await cases.poser(ecran, case)
+            ecran.followup.send.assert_not_awaited()
+            ecran.response.send_message.assert_not_awaited()
+        self.assertEqual(base.lire_partie(100).coups, 9)
+        self.assertIn("–", ecran.edit_original_response.await_args.kwargs["content"])
+        self.message.channel.send.assert_not_awaited()
+        self.assertEqual(self.message.edit.await_count, 5)
 
     async def test_fin_revanche_et_consentement(self):
         partie = Manche.nouvelle(11, 22)

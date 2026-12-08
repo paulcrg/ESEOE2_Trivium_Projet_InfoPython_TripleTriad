@@ -134,7 +134,7 @@ def placer_carte(image, x, y, largeur, nom, valeurs, camp, etiquette, position="
     image.paste(tuile, (x, y), tuile)
 
 
-def image_plateau(partie, pseudos, camp_main=None, selection=None):
+def image_plateau(partie, pseudos, camp_main=None):
     if camp_main is None:
         image = fond_partie().crop((0, 0, 1040, 625))
     else:
@@ -161,9 +161,7 @@ def image_plateau(partie, pseudos, camp_main=None, selection=None):
         y = 143 + ligne * 156
         camp = partie.camps[case]
         if nom is None:
-            couleur = "#644158" if selection else "#50364E"
-            bord = "#B789A5" if selection else "#78566E"
-            dessin.rounded_rectangle((x, y, x + 176, y + 147), 10, fill=couleur, outline=bord)
+            dessin.rounded_rectangle((x, y, x + 176, y + 147), 10, fill="#50364E", outline="#78566E")
             dessin.text((x+13, y+20), CASES[case], font=police(18, True), fill="#E1C4D6", anchor="lm")
             dessin.text((x+88, y+74), "+", font=police(23), fill="#BA9CB2", anchor="mm")
         else:
@@ -179,9 +177,6 @@ def image_plateau(partie, pseudos, camp_main=None, selection=None):
             debut = (image.width - len(main) * largeur - (len(main)-1) * 12) // 2
             for i, nom in enumerate(main):
                 x = debut + i * (largeur + 12)
-                if nom == selection:
-                    bas = 678 + round(largeur * TUILE[1] / TUILE[0])
-                    dessin.rounded_rectangle((x-3, 675, x+largeur+2, bas+2), 14, outline="#F4D4E1", width=3)
                 placer_carte(image, x, 678, largeur, nom, partie.valeurs[nom], camp_main, f"Carte {i+1}")
     fichier = BytesIO()
     image.save(fichier, "JPEG", quality=92, subsampling=0)
