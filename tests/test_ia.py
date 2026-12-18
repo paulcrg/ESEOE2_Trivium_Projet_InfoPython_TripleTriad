@@ -63,6 +63,18 @@ class TestIA(unittest.TestCase):
                 self.assertEqual(scores[partie.coup_ia()], max(scores.values()))
                 self.assertEqual(partie.sauvegarde(), avant)
 
+    def test_deux_cases_libres_reponse_forcee(self):
+        for seed in range(24):
+            partie = position(seed, 7)
+            avant = partie.sauvegarde()
+            scores = scores_possibles(partie, 2)
+            recherche = Recherche(partie)
+            gain, choix = recherche.deux_dernieres_cases(1, recherche.libres, 0, -100, 100)
+            self.assertEqual(partie.score(1) + gain, max(scores.values()))
+            self.assertEqual(scores[choix], max(scores.values()))
+            self.assertEqual(recherche.plateau, avant["plateau"])
+            self.assertEqual(recherche.camps, avant["camps"])
+
     def test_expert_contre_toutes_les_fins_possibles(self):
         for seed in range(8):
             partie = position(seed, 5)

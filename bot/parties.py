@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from time import perf_counter
 from weakref import WeakValueDictionary
 
 import discord
@@ -7,8 +8,10 @@ import discord
 from bot import preparations as base
 from bot.catalogue import valeurs_chiffrees
 from bot.manche import CASES, NOM_BOT, Manche
-from bot.visuels import CASSIS, image_plateau, titre_partie
+from bot.visuels import CASSIS, dessiner_plateau, image_plateau, titre_partie
 
+DELAI_RETOUR = 0.20
+SEUIL_LENT = 0.8
 _verrous = WeakValueDictionary()
 
 # Une réponse privée par joueur et par partie. Les jetons restent en mémoire.
@@ -104,8 +107,8 @@ async def retrouver_pseudos(message, partie):
     return base.modifier_partie(message.id, enregistrer)
 
 
-async def rendu_public(message, partie):
-    image = await asyncio.to_thread(image_plateau, partie, noms_plateau(partie, message.guild))
+async def rendu_public(message, partie, plateau=None):
+    image = await asyncio.to_thread(image_plateau, partie, noms_plateau(partie, message.guild), None, plateau)
     return presentation(partie, message.guild, image)
 
 
@@ -158,11 +161,11 @@ async def nouveau_plateau(salon, premier, second, niveau="", origine=None, pseud
     return message
 
 
-async def presentation_main(message, partie, camp):
+async def presentation_main(message, partie, camp, plateau=None):
     """Le fichier contient seulement les cartes du joueur qui a ouvert sa main."""
     main = partie.mains[camp]
     pseudos = noms_plateau(partie, message.guild)
-    image = await asyncio.to_thread(image_plateau, partie, pseudos, camp)
+    image = await asyncio.to_thread(image_plateau, partie, pseudos, camp, plateau)
     cases = [f"{CASES[i]} : {nom} ({pseudos[partie.camps[i]]})"
              for i, nom in enumerate(partie.plateau) if nom]
     cartes = [f"{i+1}. {nom} : {valeurs_chiffrees(partie.valeurs[nom])}" for i, nom in enumerate(main)]
@@ -195,7 +198,29 @@ async def presentation_main(message, partie, camp):
 async def afficher_main(interaction, message, partie, joueur):
     camp = partie.joueurs.index(joueur)
     rendu = await presentation_main(message, partie, camp)
-    await interaction.edit_original_response(**rendu)
+    await envoyer_main(interaction, message, partie, joueur, rendu)
+
+
+async def envoyer_main(interaction, message, partie, joueur, rendu, direct=False):
+    try:
+        if direct:
+            await interaction.response.edit_message(**rendu)
+        else:
+            await interaction.edit_original_response(**rendu)
+    except (discord.NotFound, TimeoutError):
+        # Si le clic a expiré pendant l'envoi, essayer le jeton de la sélection
+        # précédente. On ne rejoue jamais le tour et on reste sur la même main.
+        precedente = _mains_ouvertes.get((message.id, joueur))
+        if not direct or not precedente or precedente[0] is interaction:
+            raise
+        if not interaction.message or not precedente[0].message:
+            raise
+        if precedente[0].message.id != interaction.message.id:
+            raise
+        interaction = precedente[0]
+        for fichier in rendu["attachments"]:
+            fichier.reset()
+        await interaction.edit_original_response(**rendu)
     if partie.coups == 9:
         oublier_main((message.id, joueur))
     else:
@@ -260,17 +285,22 @@ class Attente(discord.ui.View):
         await changer_selection(interaction, self.message, self.joueur, self.coups)
 
 
-async def mettre_a_jour_ecrans(message, partie, interaction):
+async def mettre_a_jour_ecrans(message, partie, interaction, plateau, main, direct):
     async def public():
-        rendu = await rendu_public(message, partie)
+        rendu = await rendu_public(message, partie, plateau)
         await message.edit(**rendu)
 
     async def prive(joueur, reponse):
         try:
-            await afficher_main(reponse, message, partie, joueur)
+            if joueur == interaction.user.id:
+                await envoyer_main(reponse, message, partie, joueur, main, direct)
+            else:
+                camp = partie.joueurs.index(joueur)
+                rendu = await presentation_main(message, partie, camp, plateau)
+                await envoyer_main(reponse, message, partie, joueur, rendu)
         except (discord.NotFound, discord.Forbidden):
             oublier_main((message.id, joueur))
-        except discord.HTTPException:
+        except (discord.HTTPException, TimeoutError):
             # Au prochain clic, la vue relira le coup déjà enregistré en base.
             logging.warning("Mise à jour de la main impossible pour la partie %s", message.id, exc_info=True)
 
@@ -299,6 +329,7 @@ class CasesPrivees(discord.ui.View):
         self.joueur = joueur
         self.nom = nom
         self.tour = partie.coups
+        self.en_cours = False
         for i, position in enumerate(CASES):
             bouton = discord.ui.Button(label=position, row=i//3, disabled=partie.plateau[i] is not None)
             async def placer(interaction, case=i):
@@ -311,25 +342,87 @@ class CasesPrivees(discord.ui.View):
         await changer_selection(interaction, self.message, self.joueur, self.tour)
         self.stop()
 
+    async def preparer(self, case):
+        debut = perf_counter()
+        partie = await asyncio.to_thread(
+            base.jouer_tour, self.message.id, self.tour, self.joueur, self.nom, case
+        )
+        jeu = perf_counter() - debut
+        partie = await retrouver_pseudos(self.message, partie)
+
+        # En duel, la même grille sert au message public et aux deux mains.
+        plateau = None
+        if not partie.solo_prive:
+            noms = noms_plateau(partie, self.message.guild)
+            plateau = await asyncio.to_thread(dessiner_plateau, partie, noms)
+        camp = partie.joueurs.index(self.joueur)
+        main = await presentation_main(self.message, partie, camp, plateau)
+        return partie, plateau, main, jeu, perf_counter() - debut - jeu
+
     async def poser(self, interaction, case):
         if interaction.user.id != self.joueur:
             await interaction.response.send_message("Cette main appartient à un autre joueur.", ephemeral=True)
             return
-        await interaction.response.defer()
-        async with verrou(self.message.id):
+        if self.en_cours:
+            await interaction.response.defer()
+            return
+
+        self.en_cours = True
+        try:
+            await self.traiter_clic(interaction, case)
+        finally:
+            self.en_cours = False
+
+    async def traiter_clic(self, interaction, case):
+        debut = perf_counter()
+        tour = verrou(self.message.id)
+        direct = not tour.locked()
+        if not direct:
+            await interaction.response.defer()
+
+        async with tour:
+            attente = perf_counter() - debut
+            calcul = asyncio.create_task(self.preparer(case))
+            # Réponse unique dans le cas courant. Si le calcul dure, donner
+            # un retour sur la même main pendant que le bot continue à jouer.
+            confirmation = 0
+            if direct:
+                finis, _ = await asyncio.wait([calcul], timeout=DELAI_RETOUR)
+                if not finis:
+                    direct = False
+                    debut_confirmation = perf_counter()
+                    try:
+                        await interaction.response.edit_message(
+                            content=f"**{self.nom}** en **{CASES[case]}** · Calcul du tour…",
+                            allowed_mentions=discord.AllowedMentions.none(),
+                        )
+                    except (discord.HTTPException, TimeoutError):
+                        logging.warning("Confirmation du clic impossible", exc_info=True)
+                    confirmation = perf_counter() - debut_confirmation
+
             try:
-                partie = await asyncio.to_thread(
-                    base.jouer_tour, self.message.id, self.tour, self.joueur, self.nom, case
-                )
+                partie, plateau, main, jeu, rendu = await calcul
             except ValueError:
-                partie = base.lire_partie(self.message.id)
+                if direct:
+                    await interaction.response.defer()
+                partie = await asyncio.to_thread(base.lire_partie, self.message.id)
                 if partie is None:
                     await interaction.edit_original_response(content="Partie introuvable.", embed=None, attachments=[], view=None)
                 else:
                     await afficher_main(interaction, self.message, partie, self.joueur)
                 return
-            partie = await retrouver_pseudos(self.message, partie)
-            await mettre_a_jour_ecrans(self.message, partie, interaction)
+
+            debut_envoi = perf_counter()
+            await mettre_a_jour_ecrans(self.message, partie, interaction, plateau, main, direct)
+            fin = perf_counter()
+            if fin - debut >= SEUIL_LENT:
+                logging.warning(
+                    "Tour lent (%s) | attente %.0f ms | jeu et SQLite %.0f ms | "
+                    "rendu joueur %.0f ms | confirmation en parallèle %.0f ms | "
+                    "mise à jour des écrans %.0f ms | total %.0f ms",
+                    partie.niveau_ia or "Duel", attente * 1000, jeu * 1000, rendu * 1000,
+                    confirmation * 1000, (fin - debut_envoi) * 1000, (fin - debut) * 1000,
+                )
 
 
 class MainPrivee(discord.ui.View):

@@ -25,6 +25,12 @@ def interaction(joueur, message):
                            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15), client=MagicMock())
 
 
+def derniere_main(clic):
+    # Une interaction par clic. La réponse peut être directe ou différée.
+    reponse = clic.edit_original_response.await_args or clic.response.edit_message.await_args
+    return reponse.kwargs
+
+
 class Parcours(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         from bot.parties import _mains_ouvertes
@@ -138,7 +144,7 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         ecran = interaction(11, self.message)
         await Plateau().main.callback(ecran)
         for _ in range(5):
-            main = ecran.edit_original_response.await_args.kwargs["view"]
+            main = derniere_main(ecran)["view"]
             choix = interaction(11, self.message)
             await main.children[0].callback(choix)
             cases = choix.response.edit_message.await_args.kwargs["view"]
@@ -148,7 +154,7 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
             ecran.followup.send.assert_not_awaited()
             ecran.response.send_message.assert_not_awaited()
         self.assertEqual(base.lire_partie(100).coups, 9)
-        self.assertIn("–", ecran.edit_original_response.await_args.kwargs["content"])
+        self.assertIn("–", derniere_main(ecran)["content"])
         self.message.channel.send.assert_not_awaited()
         self.assertEqual(self.message.edit.await_count, 5)
 
@@ -166,13 +172,108 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         pose = interaction(11, self.message)
         await cases.poser(pose, 4)
         self.assertNotIn((100, 22), _mains_ouvertes)
-        self.assertIsInstance(pose.edit_original_response.await_args.kwargs["view"], Attente)
+        self.assertIsInstance(derniere_main(pose)["view"], Attente)
         self.assertEqual(base.lire_partie(100).coups, 1)
         self.message.edit.assert_awaited_once()
         reprise = interaction(22, self.message)
         reprise.client.get_partial_messageable.return_value.get_partial_message.return_value = self.message
         await afficher_preparation(reprise)
         self.assertIsInstance(reprise.edit_original_response.await_args.kwargs["view"], MainPrivee)
+
+    def preparer_clic_solo(self):
+        partie = Manche.nouvelle(11, 0, "Facile")
+        partie.solo_prive = True
+        partie.pseudos = ["Paul", "Trivium Bot"]
+        base.creer_partie(100, 1, 2, partie)
+        return CasesPrivees(self.message, partie, 11, partie.mains[0][0])
+
+    async def test_clic_rapide_un_seul_envoi(self):
+        cases = self.preparer_clic_solo()
+        clic = interaction(11, self.message)
+        with patch("bot.parties.DELAI_RETOUR", 10):
+            await cases.poser(clic, 4)
+        clic.response.edit_message.assert_awaited_once()
+        clic.response.defer.assert_not_awaited()
+        clic.edit_original_response.assert_not_awaited()
+        self.assertIsInstance(derniere_main(clic)["view"], MainPrivee)
+        self.assertEqual(len(derniere_main(clic)["attachments"]), 1)
+        self.message.edit.assert_not_awaited()
+        self.message.channel.send.assert_not_awaited()
+
+    async def test_clic_lent_confirmation_puis_image_sans_double_pose(self):
+        cases = self.preparer_clic_solo()
+        clic = interaction(11, self.message)
+        doublon = interaction(11, self.message)
+        suite = asyncio.Event()
+        preparer = cases.preparer
+
+        async def attendre(case):
+            await suite.wait()
+            return await preparer(case)
+
+        async def confirmer(**options):
+            self.assertNotIn("attachments", options)
+            self.assertIn("B2", options["content"])
+            await cases.poser(doublon, 0)
+            suite.set()
+
+        clic.response.edit_message.side_effect = confirmer
+        with patch.object(cases, "preparer", attendre), patch("bot.parties.DELAI_RETOUR", 0):
+            await asyncio.wait_for(cases.poser(clic, 4), timeout=5)
+        doublon.response.defer.assert_awaited_once()
+        doublon.edit_original_response.assert_not_awaited()
+        clic.response.edit_message.assert_awaited_once()
+        clic.edit_original_response.assert_awaited_once()
+        self.assertEqual(len(derniere_main(clic)["attachments"]), 1)
+        self.assertEqual(base.lire_partie(100).coups, 2)
+        self.assertEqual(base.lire_partie(100).plateau[4], cases.nom)
+        self.message.channel.send.assert_not_awaited()
+
+    async def test_envoi_expire_recupere_la_main_sans_rejouer(self):
+        from bot.parties import retenir_main
+
+        cases = self.preparer_clic_solo()
+        selection = interaction(11, self.message)
+        retenir_main(self.message, 11, selection)
+        clic = interaction(11, self.message)
+
+        async def expiration(**options):
+            options["attachments"][0].fp.read()
+            raise TimeoutError
+
+        clic.response.edit_message.side_effect = expiration
+        with patch("bot.parties.DELAI_RETOUR", 10):
+            await cases.poser(clic, 4)
+        selection.edit_original_response.assert_awaited_once()
+        fichier = derniere_main(selection)["attachments"][0]
+        Image.open(fichier.fp).verify()
+        self.assertEqual(base.lire_partie(100).coups, 2)
+        self.message.channel.send.assert_not_awaited()
+
+    async def test_expiration_ne_reutilise_pas_un_autre_message(self):
+        import discord
+        from bot.parties import retenir_main
+
+        cases = self.preparer_clic_solo()
+        selection = interaction(11, self.message)
+        selection.message = SimpleNamespace(id=777)
+        retenir_main(self.message, 11, selection)
+        clic = interaction(11, self.message)
+        clic.response.edit_message.side_effect = discord.NotFound(
+            SimpleNamespace(status=404, reason="Not Found"), "Interaction expirée")
+        with patch("bot.parties.DELAI_RETOUR", 10):
+            await cases.poser(clic, 4)
+        selection.edit_original_response.assert_not_awaited()
+        self.assertEqual(base.lire_partie(100).coups, 2)
+
+    async def test_journal_sans_pseudo_ni_carte(self):
+        cases = self.preparer_clic_solo()
+        with patch("bot.parties.SEUIL_LENT", 0), self.assertLogs(level="WARNING") as journal:
+            await cases.poser(interaction(11, self.message), 4)
+        texte = " ".join(journal.output)
+        self.assertIn("jeu et SQLite", texte)
+        self.assertNotIn("Paul", texte)
+        self.assertNotIn(cases.nom, texte)
 
     async def test_groq_laisse_le_menu_ouvert_sans_lancer_de_partie(self):
         from bot.interface import ChoixIA
@@ -215,8 +316,10 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
                     await rendu["view"].children[0].callback(clic)
                     placement = clic.response.edit_message.await_args.kwargs["view"]
                     libre = base.lire_partie(identifiant).plateau.index(None)
+                    clic = interaction(11, self.message)
+                    clic.user.display_name = "Paul"
                     await placement.poser(clic, libre)
-                    rendu = clic.edit_original_response.await_args.kwargs
+                    rendu = derniere_main(clic)
                 self.assertIsInstance(rendu["view"], FinSolo)
                 self.assertEqual(base.lire_partie(identifiant).coups, 9)
                 self.assertEqual(base.lire_partie(identifiant).pseudos, ["Paul", "Trivium Bot"])

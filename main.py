@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import os
 from pathlib import Path
 
@@ -6,6 +8,7 @@ from discord.ext import commands
 from dotenv import load_dotenv
 
 from bot.commandes import Commandes
+from bot.visuels import precharger_visuels
 from bot.interface import MenuAccueil
 from bot.parties import Plateau, Fin
 from bot.preparations import initialiser, initialiser_parties
@@ -24,8 +27,17 @@ class TriviumBot(commands.Bot):
         self.add_view(Plateau())
         self.add_view(Fin())
         self.tree.copy_global_to(guild=self.serveur)
-        commandes = await self.tree.sync(guild=self.serveur)
+        # Le chargement des illustrations se fait pendant la synchronisation.
+        commandes, _ = await asyncio.gather(
+            self.tree.sync(guild=self.serveur), self.precharger()
+        )
         print(f"{len(commandes)} commandes synchronisées sur le serveur.")
+
+    async def precharger(self):
+        try:
+            await asyncio.to_thread(precharger_visuels)
+        except Exception:
+            logging.exception("Préchargement interrompu, les autres plats seront chargés à la demande.")
 
     async def on_ready(self):
         print(f"{self.user} est en ligne !")
