@@ -4,7 +4,7 @@ import sqlite3
 
 import discord
 
-from bot.preparations import enregistrer_duel
+from bot.parties import ouvrir_partie
 
 
 class Invitation(discord.ui.View):
@@ -33,17 +33,17 @@ class Invitation(discord.ui.View):
                 return
             if accepte:
                 try:
-                    enregistrer_duel(self.serveur, self.auteur.id, self.adversaire.id)
+                    await ouvrir_partie(interaction.message, self.auteur.id, self.adversaire.id,
+                                        pseudos=[self.auteur.display_name, self.adversaire.display_name])
                 except sqlite3.Error:
-                    logging.exception("Échec de l’enregistrement du duel")
-                    await interaction.followup.send(
-                        "Enregistrement impossible. Tu peux réessayer.", ephemeral=True,
-                    )
+                    logging.exception("Création du duel impossible")
+                    await interaction.followup.send("Création impossible. Réessaie.", ephemeral=True)
                     return
-                texte = (
-                    f"Duel accepté entre {self.auteur.mention} et {self.adversaire.mention}.\n"
-                    "Votre duel est préparé. Chacun peut le retrouver avec /reprendre."
-                )
+                except discord.HTTPException:
+                    await interaction.followup.send("Duel enregistré. Ouvre /reprendre pour le retrouver.", ephemeral=True)
+                self.fermee = True
+                self.stop()
+                return
             else:
                 texte = f"{self.adversaire.mention} a refusé le défi de {self.auteur.mention}."
             self.fermee = True
