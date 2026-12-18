@@ -22,8 +22,8 @@ ESPACE = 12
 
 # Bandeau, texte du bandeau, valeurs et contour.
 PORCELAINE = (
-    ("#174D61", "#FFFFFF", "#174D61", "#277088"),
-    ("#F1BF65", "#38260C", "#785018", "#D29434"),
+    ("#174D61", "#FFF8E8", "#174D61", "#277088"),
+    ("#77480E", "#FFF5DB", "#785018", "#D29434"),
 )
 NEUTRE = ("#593D54", "#FFF6E6", "#583952", "#A87998")
 
@@ -69,18 +69,25 @@ def dessiner_carte(image, x, y, nom, valeurs, camp, etiquette, position=""):
 
     bandeau, texte, accent, bord = NEUTRE if camp is None else PORCELAINE[camp]
     d.rounded_rectangle(cadre, radius=17, fill=IVOIRE, outline=bord, width=4)
-    d.rounded_rectangle((x+2, y+2, x+w-3, y+39), radius=15, fill=bandeau)
-    d.rectangle((x+2, y+24, x+w-3, y+39), fill=bandeau)
-    if camp == 0:
-        d.ellipse((x+13, y+13, x+28, y+28), fill=texte)
-    elif camp == 1:
-        d.polygon([(x+20, y+10), (x+30, y+20), (x+20, y+30), (x+10, y+20)], fill=texte)
-    debut = 38 if camp is not None else 14
-    fonte = police(23, True)
-    d.text((x+debut, y+20), abreger(etiquette, fonte, w-debut-(61 if position else 12)),
-           font=fonte, fill=texte, anchor="lm")
+    if camp is None:
+        d.rounded_rectangle((x+2, y+2, x+w-3, y+39), radius=15, fill=bandeau)
+        d.rectangle((x+2, y+24, x+w-3, y+39), fill=bandeau)
+        fonte = police(23, True)
+        d.text((x+14, y+20), abreger(etiquette, fonte, w-26), font=fonte, fill=texte, anchor="lm")
+    else:
+        fonte = police(21, True)
+        libelle = abreger(etiquette, fonte, 176)
+        largeur = max(96, round(fonte.getlength(libelle)) + 45)
+        d.line((x+4, y+38, x+w-5, y+38), fill=bord, width=2)
+        d.polygon([(x+4, y+14), (x+7, y+8), (x+14, y+4), (x+largeur, y+4),
+                   (x+largeur-9, y+34), (x+4, y+34)], fill=bandeau)
+        if camp == 0:
+            d.ellipse((x+13, y+13, x+24, y+24), fill=texte)
+        else:
+            d.polygon([(x+19, y+12), (x+26, y+19), (x+19, y+26), (x+12, y+19)], fill=texte)
+        d.text((x+31, y+19), libelle, font=fonte, fill=texte, anchor="lm")
     if position:
-        d.text((x+w-13, y+20), position, font=police(19, True), fill=texte, anchor="rm")
+        d.text((x+w-15, y+19), position, font=police(17, True), fill=bandeau, anchor="rm")
 
     for valeur, (dx, dy) in zip(valeurs, ((150, 61), (274, 128), (150, 224), (26, 128))):
         d.text((x+dx, y+dy), Carte.formaterValeur(valeur), font=police(35, True),
@@ -134,6 +141,11 @@ def placer_carte(image, x, y, largeur, nom, valeurs, camp, etiquette, position="
     image.paste(tuile, (x, y), tuile)
 
 
+def titre_partie(partie, pseudos):
+    duel = " vs ".join(pseudos)
+    return f"{duel} ({partie.niveau_ia})" if partie.niveau_ia else duel
+
+
 def image_plateau(partie, pseudos, camp_main=None):
     if camp_main is None:
         image = fond_partie().crop((0, 0, 1040, 625))
@@ -144,8 +156,8 @@ def image_plateau(partie, pseudos, camp_main=None):
     statut = "FIN" if partie.coups == 9 else "TOUR"
     dessin.text((1008, 28), statut, font=police(15, True), fill="#F4D4E1", anchor="rm")
     dessin.text((1008, 59), f"{tour:02} / 09", font=police(27, True), fill=IVOIRE, anchor="rm")
-    noms = [abreger(nom, police(22, True), 315) for nom in pseudos]
-    dessin.text((29, 113), "  vs  ".join(noms), font=police(22, True), fill=IVOIRE, anchor="lm")
+    noms = [abreger(nom, police(22, True), 245 if partie.niveau_ia else 315) for nom in pseudos]
+    dessin.text((29, 113), titre_partie(partie, noms), font=police(22, True), fill=IVOIRE, anchor="lm")
     for numero in range(9):
         x = 770 + numero * 27
         couleur = "#735269"

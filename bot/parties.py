@@ -6,8 +6,8 @@ import discord
 
 from bot import preparations as base
 from bot.catalogue import valeurs_chiffrees
-from bot.manche import CASES, Manche
-from bot.visuels import CASSIS, image_plateau
+from bot.manche import CASES, NOM_BOT, Manche
+from bot.visuels import CASSIS, image_plateau, titre_partie
 
 _verrous = WeakValueDictionary()
 
@@ -45,11 +45,11 @@ def bouton_lien(url):
 
 def noms_plateau(partie, serveur=None):
     if partie.pseudos:
-        return partie.pseudos
+        return [pseudo if joueur else NOM_BOT for joueur, pseudo in zip(partie.joueurs, partie.pseudos)]
     noms = []
     for identifiant in partie.joueurs:
         membre = serveur.get_member(identifiant) if serveur and hasattr(serveur, "get_member") else None
-        noms.append(membre.display_name if membre else (f"Joueur · {identifiant}" if identifiant else "Trivium"))
+        noms.append(membre.display_name if membre else (f"Joueur · {identifiant}" if identifiant else NOM_BOT))
     return noms
 
 
@@ -58,8 +58,7 @@ def presentation(partie, serveur=None, image=None):
     joueurs = [partie.nom_joueur(i) for i in range(2)]
     scores = [partie.score(i) for i in range(2)]
     entete = f"● {joueurs[0]} (pétrole)  ·  ◆ {joueurs[1]} (miel)"
-    if partie.niveau_ia:
-        entete += f" ({partie.niveau_ia})"
+
     if partie.coups == 9:
         titre = "Égalité" if scores[0] == scores[1] else f"Victoire de {joueurs[scores.index(max(scores))]}"
         statut = f"**{titre} · {scores[0]}–{scores[1]}**"
@@ -67,7 +66,7 @@ def presentation(partie, serveur=None, image=None):
     else:
         statut = f"**Tour {partie.coups+1}/9** · À {partie.nom_joueur(partie.tour)} de jouer."
         vue = Plateau()
-    embed = discord.Embed(title="Trivium · Triple Triad", colour=CASSIS,
+    embed = discord.Embed(title=titre_partie(partie, pseudos), colour=CASSIS,
                           description=f"{entete}\n{statut}")
     if partie.dernier:
         embed.add_field(name="Dernier tour", value=partie.dernier, inline=False)
@@ -90,7 +89,7 @@ async def retrouver_pseudos(message, partie):
     noms = []
     for identifiant in partie.joueurs:
         if identifiant == 0:
-            noms.append("Trivium")
+            noms.append(NOM_BOT)
             continue
         membre = message.guild.get_member(identifiant)
         if membre is None:
@@ -133,6 +132,16 @@ async def ouvrir_partie(message, premier, second, niveau="", origine=None, pseud
     await message.edit(**rendu)
 
 
+def creer_solo(interaction, niveau, origine=None):
+    # Identifiant durable de la manche, indépendant du message privé utilisé à la reprise.
+    message = interaction.channel.get_partial_message(interaction.id)
+    partie = Manche.nouvelle(interaction.user.id, 0, niveau)
+    partie.solo_prive = True
+    partie.pseudos = [interaction.user.display_name, NOM_BOT]
+    base.creer_partie(message.id, interaction.guild_id, interaction.channel_id, partie, origine)
+    return message
+
+
 async def nouveau_plateau(salon, premier, second, niveau="", origine=None, pseudos=None):
     partie = Manche.nouvelle(premier, second, niveau)
     partie.pseudos = pseudos
@@ -159,7 +168,7 @@ async def presentation_main(message, partie, camp):
     cartes = [f"{i+1}. {nom} : {valeurs_chiffrees(partie.valeurs[nom])}" for i, nom in enumerate(main)]
     description = "Plateau : " + (", ".join(cases) or "vide") + ". Ta main : " + ", ".join(cartes)
     fichier = discord.File(image, filename="main.jpg", description=description[:1024])
-    embed = discord.Embed(colour=CASSIS)
+    embed = discord.Embed(title=titre_partie(partie, pseudos), colour=CASSIS)
     embed.set_image(url="attachment://main.jpg")
     if partie.coups == 9:
         premier, second = partie.score(0), partie.score(1)
@@ -170,7 +179,7 @@ async def presentation_main(message, partie, camp):
         else:
             resultat = "Ton adversaire a gagné."
         texte = f"{resultat} · {pseudos[0]} {premier} – {second} {pseudos[1]}"
-        vue = bouton_lien(lien(message.guild.id, message.channel.id, message.id))
+        vue = FinSolo(message) if partie.solo_prive else bouton_lien(lien(message.guild.id, message.channel.id, message.id))
     elif partie.tour != camp:
         texte = "Au tour de ton adversaire. Ta main se mettra à jour ici."
         vue = Attente(message, partie.joueurs[camp], partie.coups)
@@ -265,6 +274,9 @@ async def mettre_a_jour_ecrans(message, partie, interaction):
             # Au prochain clic, la vue relira le coup déjà enregistré en base.
             logging.warning("Mise à jour de la main impossible pour la partie %s", message.id, exc_info=True)
 
+    if partie.solo_prive:
+        await prive(interaction.user.id, interaction)
+        return
     mises_a_jour = [public(), prive(interaction.user.id, interaction)]
     for joueur in partie.joueurs:
         if joueur != interaction.user.id:
@@ -352,6 +364,33 @@ class Plateau(discord.ui.View):
             await ouvrir_main(interaction, interaction.message, partie)
 
 
+class FinSolo(discord.ui.View):
+    def __init__(self, message):
+        super().__init__(timeout=900)
+        self.message = message
+
+    @discord.ui.button(label="Revanche", style=discord.ButtonStyle.primary)
+    async def revanche(self, interaction, bouton):
+        await interaction.response.defer()
+        async with verrou(self.message.id):
+            partie = base.lire_partie(self.message.id)
+            if not partie or interaction.user.id != partie.joueurs[0] or partie.coups != 9:
+                return
+            suite = base.suite_revanche(self.message.id)
+            if suite:
+                message = interaction.channel.get_partial_message(suite[0])
+            else:
+                message = creer_solo(interaction, partie.niveau_ia, self.message.id)
+            async with verrou(message.id):
+                await afficher_main(interaction, message, base.lire_partie(message.id), interaction.user.id)
+
+    @discord.ui.button(label="Menu")
+    async def menu(self, interaction, bouton):
+        from bot.interface import MenuAccueil, creer_embed_accueil
+        await interaction.response.edit_message(content=None, embed=creer_embed_accueil(),
+                                                attachments=[], view=MenuAccueil())
+
+
 class Fin(discord.ui.View):
     def __init__(self, demande=False):
         super().__init__(timeout=None)
@@ -359,7 +398,7 @@ class Fin(discord.ui.View):
 
     @discord.ui.button(label="Revanche", style=discord.ButtonStyle.primary, custom_id="trivium:revanche")
     async def revanche(self, interaction, bouton):
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        await interaction.response.defer()
         avant = interaction.message
         joueur = interaction.user.id
         async with verrou(avant.id):
@@ -369,23 +408,20 @@ class Fin(discord.ui.View):
                 return
             suite = base.suite_revanche(avant.id)
             if suite:
-                url = lien(interaction.guild_id, interaction.channel_id, suite[0])
-            elif partie.niveau_ia or (partie.demandeur_revanche and partie.demandeur_revanche != joueur):
+                await actualiser(avant)
+                return
+            if partie.niveau_ia or (partie.demandeur_revanche and partie.demandeur_revanche != joueur):
                 premier, second = partie.joueurs if partie.niveau_ia else reversed(partie.joueurs)
                 noms = noms_plateau(partie, avant.guild)
                 if not partie.niveau_ia:
                     noms = list(reversed(noms))
-                message = await nouveau_plateau(avant.channel, premier, second, partie.niveau_ia, avant.id, noms)
-                url = message.jump_url
+                await nouveau_plateau(avant.channel, premier, second, partie.niveau_ia, avant.id, noms)
                 await actualiser(avant)
             else:
                 def demander(manche):
                     manche.demandeur_revanche = joueur
                 base.modifier_partie(avant.id, demander)
                 await actualiser(avant)
-                await interaction.followup.send("Revanche proposée. Ton adversaire peut cliquer sur **Accepter la revanche**.", ephemeral=True)
-                return
-            await interaction.followup.send("La revanche est ouverte.", view=bouton_lien(url), ephemeral=True)
 
     @discord.ui.button(label="Menu", custom_id="trivium:fin-menu")
     async def menu(self, interaction, bouton):
@@ -427,6 +463,9 @@ async def retourner(interaction, salon, message, depuis_liste=False):
         partie = base.lire_partie(message)
         if partie is None or interaction.user.id not in partie.joueurs:
             await interaction.edit_original_response(content="Partie introuvable.", view=None)
+            return
+        if partie.solo_prive:
+            await ouvrir_main(interaction, plateau, partie)
             return
         try:
             partie = await actualiser(plateau)
