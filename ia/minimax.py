@@ -75,6 +75,28 @@ class Recherche:
                     return score + meilleur, choix
         return score + meilleur, choix
 
+    def deux_dernieres_cases(self, camp, libres, score, alpha, beta):
+        # L'adversaire n'a plus qu'une carte et une case après notre pose.
+        # On peut donc calculer sa réponse sans trier ni créer un autre tour.
+        reponse = self.mains[1 - camp][0]
+        meilleur = None
+        for i, case in enumerate(libres):
+            autre = libres[1 - i]
+            for nom in self.mains[camp]:
+                prises = self.captures(nom, case, camp)
+                points = score + len(prises)
+                if points <= alpha:
+                    continue
+                self.poser(nom, case, camp, prises)
+                points -= len(self.captures(reponse, autre, 1 - camp))
+                self.annuler(case, camp, prises)
+                if points > alpha:
+                    alpha = points
+                    meilleur = (nom, case)
+                    if alpha >= beta:
+                        return alpha, meilleur
+        return alpha, meilleur
+
     def minimax(self, camp, libres, profondeur, score, alpha, beta, coups=None):
         """Le score est toujours vu par le joueur qui va poser une carte."""
         if self.limite is not None and perf_counter() >= self.limite:
@@ -82,6 +104,9 @@ class Recherche:
 
         if profondeur == 1:
             return self.dernier_coup(camp, libres, score, beta)
+
+        if coups is None and len(libres) == 2 and len(self.mains[1 - camp]) == 1:
+            return self.deux_dernieres_cases(camp, libres, score, alpha, beta)
 
         if coups is None:
             coups = self.coups_tries(camp, libres)

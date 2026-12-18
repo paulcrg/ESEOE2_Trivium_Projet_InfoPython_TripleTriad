@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageFont
 from resvg_py import svg_to_bytes
 
 from bot.manche import CASES
-from jeu.carte import Carte
+from jeu.carte import CATALOGUE_CARTES, Carte
 from jeu.noms import cle_nom
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
@@ -146,11 +146,28 @@ def titre_partie(partie, pseudos):
     return f"{duel} ({partie.niveau_ia})" if partie.niveau_ia else duel
 
 
-def image_plateau(partie, pseudos, camp_main=None):
-    if camp_main is None:
-        image = fond_partie().crop((0, 0, 1040, 625))
-    else:
-        image = fond_partie().copy()
+def precharger_visuels():
+    # Chaque plat est converti en image une seule fois, avant les premiers clics.
+    fond_partie()
+    for carte in CATALOGUE_CARTES:
+        illustration(carte.nom)
+
+
+@lru_cache(maxsize=9)
+def case_vide(case):
+    ligne, colonne = divmod(case, 3)
+    x, y = 247 + colonne * 185, 143 + ligne * 156
+    tuile = fond_partie().crop((x, y, x + 177, y + 148))
+    dessin = ImageDraw.Draw(tuile)
+    dessin.rounded_rectangle((0, 0, 176, 147), 10, fill="#50364E", outline="#78566E")
+    dessin.text((13, 20), CASES[case], font=police(18, True), fill="#E1C4D6", anchor="lm")
+    dessin.text((88, 74), "+", font=police(23), fill="#BA9CB2", anchor="mm")
+    return tuile
+
+
+def dessiner_plateau(partie, pseudos):
+    """La grille commune ne contient jamais de carte en main."""
+    image = fond_partie().copy()
     dessin = ImageDraw.Draw(image)
     tour = min(partie.coups + 1, 9)
     statut = "FIN" if partie.coups == 9 else "TOUR"
@@ -173,13 +190,24 @@ def image_plateau(partie, pseudos, camp_main=None):
         y = 143 + ligne * 156
         camp = partie.camps[case]
         if nom is None:
-            dessin.rounded_rectangle((x, y, x + 176, y + 147), 10, fill="#50364E", outline="#78566E")
-            dessin.text((x+13, y+20), CASES[case], font=police(18, True), fill="#E1C4D6", anchor="lm")
-            dessin.text((x+88, y+74), "+", font=police(23), fill="#BA9CB2", anchor="mm")
+            image.paste(case_vide(case), (x, y))
         else:
             placer_carte(image, x, y, 177, nom, partie.valeurs[nom], camp, pseudos[camp], CASES[case])
 
-    if camp_main is not None:
+    return image
+
+
+def image_plateau(partie, pseudos, camp_main=None, plateau=None):
+    if plateau is None:
+        image = dessiner_plateau(partie, pseudos)
+    else:
+        # En duel, seul le fond sans main est partagé entre les trois rendus.
+        image = plateau.copy() if camp_main is not None else plateau
+
+    if camp_main is None:
+        image = image.crop((0, 0, 1040, 625))
+    else:
+        dessin = ImageDraw.Draw(image)
         main = partie.mains[camp_main]
         dessin.text((30, 653), "Ta main", font=police(29, True), fill=IVOIRE, anchor="lm")
         unite = "CARTE" if len(main) == 1 else "CARTES"
@@ -191,7 +219,7 @@ def image_plateau(partie, pseudos, camp_main=None):
                 x = debut + i * (largeur + 12)
                 placer_carte(image, x, 678, largeur, nom, partie.valeurs[nom], camp_main, f"Carte {i+1}")
     fichier = BytesIO()
-    image.save(fichier, "JPEG", quality=92, subsampling=0)
+    image.save(fichier, "JPEG", quality=84, subsampling=1, optimize=True)
     fichier.seek(0)
     return fichier
 

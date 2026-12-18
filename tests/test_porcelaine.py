@@ -75,6 +75,20 @@ class Porcelaine(unittest.IsolatedAsyncioTestCase):
         with Image.open(image_plateau(partie, noms)) as publique:
             self.assertEqual(publique.size, (1040, 625))
 
+    def test_partage_du_plateau_sans_melanger_les_mains(self):
+        from bot.visuels import dessiner_plateau, image_plateau
+
+        partie = Manche.nouvelle(11, 22)
+        noms = ["Paul", "Philippe"]
+        partie.jouer(11, partie.mains[0][0], 4)
+        commun = dessiner_plateau(partie, noms)
+        avant = commun.tobytes()
+        for camp in (0, 1, None):
+            partage = image_plateau(partie, noms, camp, commun)
+            distinct = image_plateau(partie, noms, camp)
+            self.assertEqual(partage.read(), distinct.read())
+            self.assertEqual(commun.tobytes(), avant)
+
     def test_changement_de_camp_visible_en_entrainement(self):
         from PIL import Image
         from bot.visuels import ESPACE, MARGE, PORCELAINE, TUILE
