@@ -196,9 +196,15 @@ def image_plateau(partie, pseudos, camp_main=None):
     return fichier
 
 
-def image_fiche(carte):
+@lru_cache(maxsize=64)
+def fiche_png(nom, valeurs, niveau):
     w, h = TUILE
     image = Image.new("RGB", (w+2*MARGE, h+2*MARGE), FOND)
-    dessiner_carte(image, MARGE, MARGE, carte.nom,
-                   (carte.haut, carte.droite, carte.bas, carte.gauche), None, f"Niveau {carte.niveau}")
-    return png(image)
+    dessiner_carte(image, MARGE, MARGE, nom, valeurs, None, f"Niveau {niveau}")
+    return png(image).getvalue()
+
+
+def image_fiche(carte):
+    # Discord ferme le fichier après envoi. Chaque demande a son propre flux.
+    valeurs = (carte.haut, carte.droite, carte.bas, carte.gauche)
+    return BytesIO(fiche_png(carte.nom, valeurs, carte.niveau))

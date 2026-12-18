@@ -317,12 +317,10 @@ class CasesPrivees(discord.ui.View):
             return
         await interaction.response.defer()
         async with verrou(self.message.id):
-            def appliquer(partie):
-                if partie.coups != self.tour:
-                    raise ValueError("Ce choix appartient à un ancien tour. Rouvre ta main.")
-                partie.jouer_tour(self.joueur, self.nom, case)
             try:
-                partie = await asyncio.to_thread(base.modifier_partie, self.message.id, appliquer)
+                partie = await asyncio.to_thread(
+                    base.jouer_tour, self.message.id, self.tour, self.joueur, self.nom, case
+                )
             except ValueError:
                 partie = base.lire_partie(self.message.id)
                 if partie is None:

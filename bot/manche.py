@@ -1,14 +1,15 @@
 """État sauvegardé des parties Discord."""
 import random
-from copy import deepcopy
 from dataclasses import asdict, dataclass
 
+from ia.minimax import choisir_coup
 from ia.random import BotRandom
 from jeu.carte import Carte
 from jeu.partie import Partie
 from jeu.plateau import DIRECTIONS, Plateau
 from jeu.noms import ANCIENS_NOMS
 
+INTERMEDIAIRE = BotRandom()
 CASES = tuple(f"{ligne}{colonne}" for ligne in "ABC" for colonne in (1, 2, 3))
 NOM_BOT = "Trivium Bot"
 COTES = ("haut", "droite", "bas", "gauche")
@@ -119,25 +120,24 @@ class Manche:
                 for i, carte in enumerate(self.plateau) if carte is None]
 
     def coup_ia(self):
-        options = self.choix()
         if self.niveau_ia == "Facile":
-            return random.choice(options)
-        if self.niveau_ia == "Tactique":
-            main = [self.carte_du_camp(nom, self.tour) for nom in self.mains[self.tour]]
-            index, position = BotRandom().choisir_coup(self.plateau_de_jeu(), main)
-            return main[index].nom, CASES.index(position)
-        # Minimax à deux demi-coups, remplaçable par l'IA de Nils.
-        def evaluation(option):
-            simulation = deepcopy(self)
-            simulation.jouer(0, *option)
-            scores = []
-            for reponse in simulation.choix():
-                suite = deepcopy(simulation)
-                suite.jouer(suite.joueurs[suite.tour], *reponse)
-                scores.append(suite.score(1))
-            return min(scores, default=simulation.score(1))
-        random.shuffle(options)
-        return max(options, key=evaluation)
+            main = self.mains[self.tour]
+            libres = [i for i, nom in enumerate(self.plateau) if nom is None]
+            if not main or not libres:
+                raise ValueError("Aucun coup disponible.")
+            # Même tirage uniforme que dans la liste de toutes les combinaisons.
+            index, case = divmod(random.randrange(len(main) * len(libres)), len(libres))
+            return main[index], libres[case]
+        if self.niveau_ia in ("Intermédiaire", "Tactique"):
+            camp = self.tour
+            main = [self.carte_du_camp(nom, camp) for nom in self.mains[camp]]
+            index, ligne, colonne = INTERMEDIAIRE.choisir_coup_coordonnees(self.plateau_de_jeu(), main)
+            return main[index].nom, 3 * ligne + colonne
+        if self.niveau_ia in ("Minimax", "Stratégique"):
+            return choisir_coup(self)
+        if self.niveau_ia == "Expert":
+            return choisir_coup(self, expert=True)
+        raise ValueError("Ce niveau d’IA n’est pas disponible.")
 
     def jouer_tour(self, joueur, nom, case):
         self.dernier = self.jouer(joueur, nom, case)

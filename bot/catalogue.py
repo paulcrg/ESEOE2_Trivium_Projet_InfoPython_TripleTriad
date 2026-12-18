@@ -1,3 +1,5 @@
+import asyncio
+
 import discord
 from discord import app_commands
 
@@ -55,7 +57,7 @@ class Catalogue(discord.ui.View):
         menu = discord.ui.Select(placeholder="Choisis un plat", row=1, options=[
             discord.SelectOption(label=c.nom) for c in plats[page*25:(page+1)*25]])
         async def ouvrir(interaction):
-            embed, fichier = fiche(PAR_NOM[menu.values[0]])
+            embed, fichier = await asyncio.to_thread(fiche, PAR_NOM[menu.values[0]])
             await interaction.response.edit_message(content=None, embed=embed, attachments=[fichier], view=self)
         menu.callback = ouvrir
         self.add_item(menu)

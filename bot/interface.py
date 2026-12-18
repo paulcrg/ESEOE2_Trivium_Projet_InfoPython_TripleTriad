@@ -67,16 +67,26 @@ class ChoixIA(discord.ui.View):
         options=[
             discord.SelectOption(label="Facile", value="Facile",
                                  description="Joue un coup au hasard"),
-            discord.SelectOption(label="Tactique", value="Tactique",
+            discord.SelectOption(label="Intermédiaire", value="Intermédiaire",
                                  description="Cherche le coup qui capture le plus de cartes"),
-            discord.SelectOption(label="Stratégique", value="Stratégique",
-                                 description="Anticipe ta prochaine réponse"),
+            discord.SelectOption(label="Minimax", value="Minimax",
+                                 description="Choisit son coup en anticipant ta meilleure réponse"),
+            discord.SelectOption(label="Expert", value="Expert",
+                                 description="Analyse plusieurs tours et cherche à prévoir la fin de partie"),
+            discord.SelectOption(label="LLM · Groq (à venir)", value="Groq",
+                                 description="En développement · Choisis un autre niveau pour jouer"),
         ],
     )
     async def choisir(self, interaction, selection):
         niveau = selection.values[0]
         if self.lancement:
             await interaction.response.defer()
+            return
+        if niveau == "Groq":
+            await interaction.response.edit_message(
+                content="Groq est en développement. Choisis l’un des quatre autres niveaux.",
+                view=self,
+            )
             return
         self.lancement = True
         if interaction.message.flags.ephemeral:

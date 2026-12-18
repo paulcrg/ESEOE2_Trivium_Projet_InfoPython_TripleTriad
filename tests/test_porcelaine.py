@@ -21,6 +21,18 @@ class Porcelaine(unittest.IsolatedAsyncioTestCase):
             rendu = illustration(nom)
             self.assertTrue(rendu.getbbox(), nom)
 
+    def test_deux_fiches_ont_des_fichiers_independants(self):
+        from bot.visuels import image_fiche
+
+        carte = PAR_NOM["Croissant"]
+        with image_fiche(carte) as premiere:
+            contenu = premiere.read()
+        with image_fiche(carte) as seconde:
+            self.assertEqual(seconde.read(), contenu)
+        autre = carte.copier()
+        autre.haut = 10 if carte.haut != 10 else 1
+        self.assertNotEqual(image_fiche(autre).read(), contenu)
+
     async def test_recherche_des_plats(self):
         for ancien, nouveau in ANCIENS_NOMS.items():
             self.assertEqual(trouver_carte(ancien).nom, nouveau)
