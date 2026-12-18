@@ -177,18 +177,41 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
     async def test_lancement_ia_ouvre_la_main_dans_le_menu_prive(self):
         from bot.interface import ChoixIA
 
-        self.message.channel.send.return_value = self.message
-        clic = interaction(11, self.message)
-        clic.user.display_name = "Paul"
-        choix = ChoixIA()
-        choix.choisir._values = ["Tactique"]
-        await choix.choisir.callback(clic)
-        self.message.channel.send.assert_awaited_once()
-        public = self.message.channel.send.await_args.kwargs
-        self.assertEqual(public["files"][0].filename, "plateau.jpg")
+        from bot.parties import FinSolo
+
+        self.message.flags = SimpleNamespace(ephemeral=True)
+        def reference(identifiant):
+            return SimpleNamespace(id=identifiant, guild=self.message.guild, channel=self.message.channel)
+
+        self.message.channel.get_partial_message = reference
+        for identifiant, niveau in enumerate(("Facile", "Tactique", "Stratégique"), 100):
+            with self.subTest(niveau=niveau):
+                clic = interaction(11, self.message)
+                clic.id = identifiant
+                clic.user.display_name = "Paul"
+                choix = ChoixIA()
+                choix.choisir._values = [niveau]
+                await choix.choisir.callback(clic)
+                rendu = clic.edit_original_response.await_args.kwargs
+                self.assertEqual(rendu["embed"].title, f"Paul vs Trivium Bot ({niveau})")
+                self.assertTrue(base.lire_partie(identifiant).solo_prive)
+                self.assertIsInstance(rendu["view"], MainPrivee)
+                for _ in range(5):
+                    await rendu["view"].children[0].callback(clic)
+                    placement = clic.response.edit_message.await_args.kwargs["view"]
+                    libre = base.lire_partie(identifiant).plateau.index(None)
+                    await placement.poser(clic, libre)
+                    rendu = clic.edit_original_response.await_args.kwargs
+                self.assertIsInstance(rendu["view"], FinSolo)
+                self.assertEqual(base.lire_partie(identifiant).coups, 9)
+                self.assertEqual(base.lire_partie(identifiant).pseudos, ["Paul", "Trivium Bot"])
+                clic.id = identifiant + 100
+                await rendu["view"].revanche.callback(clic)
+                self.assertEqual(base.lire_partie(clic.id).niveau_ia, niveau)
+                self.assertEqual(base.lire_partie(clic.id).coups, 0)
+                clic.followup.send.assert_not_awaited()
         self.message.edit.assert_not_awaited()
-        self.assertIsInstance(clic.edit_original_response.await_args.kwargs["view"], MainPrivee)
-        clic.followup.send.assert_not_awaited()
+        self.message.channel.send.assert_not_awaited()
 
     async def test_fin_revanche_et_consentement(self):
         partie = Manche.nouvelle(11, 22)
