@@ -114,8 +114,74 @@ def image_grille(plateau, valeurs, camps, pseudos):
     return png(image)
 
 
-def image_plateau(partie, pseudos):
-    return image_grille(partie.plateau, partie.valeurs, partie.camps, pseudos)
+@lru_cache(maxsize=1)
+def fond_partie():
+    with Image.open(ASSETS / "plateau" / "cassis-trame.png") as fond:
+        return fond.convert("RGB")
+
+
+@lru_cache(maxsize=128)
+def tuile_de_jeu(largeur, nom, valeurs, camp, etiquette, position):
+    # Même dessin pour la main et le plateau. Seule la taille change.
+    tuile = Image.new("RGBA", TUILE)
+    dessiner_carte(tuile, 0, 0, nom, valeurs, camp, etiquette, position)
+    hauteur = round(largeur * TUILE[1] / TUILE[0])
+    return tuile.resize((largeur, hauteur), Image.Resampling.LANCZOS)
+
+
+def placer_carte(image, x, y, largeur, nom, valeurs, camp, etiquette, position=""):
+    tuile = tuile_de_jeu(largeur, nom, tuple(valeurs), camp, etiquette, position)
+    image.paste(tuile, (x, y), tuile)
+
+
+def image_plateau(partie, pseudos, camp_main=None):
+    if camp_main is None:
+        image = fond_partie().crop((0, 0, 1040, 625))
+    else:
+        image = fond_partie().copy()
+    dessin = ImageDraw.Draw(image)
+    tour = min(partie.coups + 1, 9)
+    statut = "FIN" if partie.coups == 9 else "TOUR"
+    dessin.text((1008, 28), statut, font=police(15, True), fill="#F4D4E1", anchor="rm")
+    dessin.text((1008, 59), f"{tour:02} / 09", font=police(27, True), fill=IVOIRE, anchor="rm")
+    noms = [abreger(nom, police(22, True), 315) for nom in pseudos]
+    dessin.text((29, 113), "  vs  ".join(noms), font=police(22, True), fill=IVOIRE, anchor="lm")
+    for numero in range(9):
+        x = 770 + numero * 27
+        couleur = "#735269"
+        if numero < partie.coups:
+            couleur = "#AF7E9F"
+        elif numero == partie.coups:
+            couleur = "#FFDEEF"
+        dessin.rounded_rectangle((x, 108, x + 21, 115), 2, fill=couleur)
+
+    for case, nom in enumerate(partie.plateau):
+        ligne, colonne = divmod(case, 3)
+        x = 247 + colonne * 185
+        y = 143 + ligne * 156
+        camp = partie.camps[case]
+        if nom is None:
+            dessin.rounded_rectangle((x, y, x + 176, y + 147), 10, fill="#50364E", outline="#78566E")
+            dessin.text((x+13, y+20), CASES[case], font=police(18, True), fill="#E1C4D6", anchor="lm")
+            dessin.text((x+88, y+74), "+", font=police(23), fill="#BA9CB2", anchor="mm")
+        else:
+            placer_carte(image, x, y, 177, nom, partie.valeurs[nom], camp, pseudos[camp], CASES[case])
+
+    if camp_main is not None:
+        main = partie.mains[camp_main]
+        dessin.text((30, 653), "Ta main", font=police(29, True), fill=IVOIRE, anchor="lm")
+        unite = "CARTE" if len(main) == 1 else "CARTES"
+        dessin.text((1009, 653), f"{len(main)} {unite}", font=police(16, True), fill="#F4D4E1", anchor="rm")
+        if main:
+            largeur = min(233, (image.width - 56 - 12 * (len(main)-1)) // len(main))
+            debut = (image.width - len(main) * largeur - (len(main)-1) * 12) // 2
+            for i, nom in enumerate(main):
+                x = debut + i * (largeur + 12)
+                placer_carte(image, x, 678, largeur, nom, partie.valeurs[nom], camp_main, f"Carte {i+1}")
+    fichier = BytesIO()
+    image.save(fichier, "JPEG", quality=92, subsampling=0)
+    fichier.seek(0)
+    return fichier
 
 
 def image_fiche(carte):
