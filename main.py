@@ -7,7 +7,8 @@ from dotenv import load_dotenv
 
 from bot.commandes import Commandes
 from bot.interface import MenuAccueil
-from bot.preparations import initialiser
+from bot.parties import Plateau, Fin
+from bot.preparations import initialiser, initialiser_parties
 
 
 class TriviumBot(commands.Bot):
@@ -17,8 +18,11 @@ class TriviumBot(commands.Bot):
 
     async def setup_hook(self):
         initialiser()
+        initialiser_parties()
         await self.add_cog(Commandes())
         self.add_view(MenuAccueil())
+        self.add_view(Plateau())
+        self.add_view(Fin())
         self.tree.copy_global_to(guild=self.serveur)
         commandes = await self.tree.sync(guild=self.serveur)
         print(f"{len(commandes)} commandes synchronisées sur le serveur.")
