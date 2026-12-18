@@ -98,14 +98,14 @@ class Deck:
         return [carte.copier(proprietaire=proprietaire) for carte in selection]
 
     @staticmethod
-    def generer_main_equilibree(proprietaire: str):
+    def generer_main_equilibree(proprietaire: str, exclus=()):
         """
         Tire une main équilibrée de 5 cartes :
         1 carte de chaque niveau (1, 2, 3, 4 et 5).
         """
         main: list[Carte] = []
         for niveau in range(1, 6):
-            cartes_niveau = [c for c in CATALOGUE_CARTES if c.niveau == niveau]
+            cartes_niveau = [c for c in CATALOGUE_CARTES if c.niveau == niveau and c.nom not in exclus]
             carte_choisie = random.choice(cartes_niveau)
             main.append(carte_choisie.copier(proprietaire=proprietaire))
         random.shuffle(main)

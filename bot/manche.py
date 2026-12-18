@@ -1,14 +1,16 @@
-"""Règles classiques utilisées par Discord jusqu'au raccordement du moteur d'équipe."""
+"""État sauvegardé des parties Discord."""
 import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 
-from jeu.carte import Deck
+from ia.random import BotRandom
+from jeu.carte import Carte
+from jeu.partie import Partie
+from jeu.plateau import DIRECTIONS, Plateau
 from jeu.noms import ANCIENS_NOMS
 
 CASES = tuple(f"{ligne}{colonne}" for ligne in "ABC" for colonne in (1, 2, 3))
 COTES = ("haut", "droite", "bas", "gauche")
-DIRECTIONS = ((-1, 0), (0, 1), (1, 0), (0, -1))
 
 
 @dataclass
@@ -26,7 +28,8 @@ class Manche:
 
     @classmethod
     def nouvelle(cls, premier, second, niveau_ia=""):
-        jeux = [Deck.generer_main_equilibree(str(j)) for j in (premier, second)]
+        partie = Partie(str(premier), str(second))
+        jeux = [partie.mains[joueur] for joueur in partie.joueurs]
         valeurs = {c.nom: [getattr(c, cote) for cote in COTES] for main in jeux for c in main}
         return cls([premier, second], [[c.nom for c in main] for main in jeux],
                    valeurs, [None] * 9, [None] * 9, niveau_ia)
@@ -62,29 +65,43 @@ class Manche:
         identifiant = self.joueurs[camp]
         return f"<@{identifiant}>" if identifiant else "Trivium"
 
+    def carte_du_camp(self, nom, camp):
+        return Carte(nom, *self.valeurs[nom], proprietaire=str(camp))
+
+    def plateau_de_jeu(self):
+        # Une carte déjà posée reprend son camp actuel, même après une capture.
+        plateau = Plateau()
+        for case, nom in enumerate(self.plateau):
+            if nom is not None:
+                ligne, colonne = divmod(case, 3)
+                plateau.cases[ligne][colonne] = self.carte_du_camp(nom, self.camps[case])
+        return plateau
+
     def jouer(self, joueur, nom, case):
         camp = self.tour
         if self.coups == 9 or joueur != self.joueurs[camp]:
             raise ValueError("Ce tour est terminé ou c’est au tour de ton adversaire.")
         if nom not in self.mains[camp] or not 0 <= case < 9 or self.plateau[case] is not None:
             raise ValueError("Cette carte ou cette case est indisponible.")
+        plateau = self.plateau_de_jeu()
+        carte = self.carte_du_camp(nom, camp)
+        ligne, colonne = divmod(case, 3)
+        retournees = plateau.poser_carte(carte, ligne, colonne)
         self.mains[camp].remove(nom)
         self.plateau[case] = nom
         self.camps[case] = camp
-        ligne, colonne = divmod(case, 3)
+
         captures = []
-        for cote, (dl, dc) in enumerate(DIRECTIONS):
+        for dl, dc, cote, oppose in DIRECTIONS:
             l, c = ligne + dl, colonne + dc
-            if not (0 <= l < 3 and 0 <= c < 3):
-                continue
-            voisine = 3 * l + c
-            if self.camps[voisine] != 1 - camp:
-                continue
-            attaque = self.valeurs[nom][cote]
-            defense = self.valeurs[self.plateau[voisine]][(cote + 2) % 4]
-            if attaque > defense:
-                self.camps[voisine] = camp
-                captures.append(f"{self.plateau[voisine]} en {CASES[voisine]} ({attaque} > {defense})")
+            if 0 <= l < 3 and 0 <= c < 3:
+                voisine = plateau.obtenir_carte(l, c)
+                if voisine in retournees:
+                    index = 3 * l + c
+                    self.camps[index] = camp
+                    attaque = getattr(carte, cote)
+                    defense = getattr(voisine, oppose)
+                    captures.append(f"{voisine.nom} en {CASES[index]} ({attaque} > {defense})")
         texte = f"{self.nom_joueur(camp)} pose **{nom}** en **{CASES[case]}**"
         return texte + (" et capture " + ", ".join(captures) if captures else " · aucune capture") + "."
 
@@ -96,6 +113,10 @@ class Manche:
         options = self.choix()
         if self.niveau_ia == "Facile":
             return random.choice(options)
+        if self.niveau_ia == "Tactique":
+            main = [self.carte_du_camp(nom, self.tour) for nom in self.mains[self.tour]]
+            index, position = BotRandom().choisir_coup(self.plateau_de_jeu(), main)
+            return main[index].nom, CASES.index(position)
         # Minimax à deux demi-coups, remplaçable par l'IA de Nils.
         def evaluation(option):
             simulation = deepcopy(self)
