@@ -1,3 +1,5 @@
+import asyncio
+
 import discord
 
 from bot.catalogue import PAR_NOM, valeurs_chiffrees
@@ -41,7 +43,7 @@ def plateau_tutoriel(pseudo, nom=None, case=None, capture=False):
 
 
 async def ouvrir_entrainement(interaction):
-    embed, fichier = plateau_tutoriel(interaction.user.display_name)
+    embed, fichier = await asyncio.to_thread(plateau_tutoriel, interaction.user.display_name)
     await interaction.response.send_message(consigne(), embed=embed, file=fichier,
                                             view=Entrainement(), ephemeral=True)
 
@@ -120,7 +122,9 @@ class Entrainement(discord.ui.View):
             self.cases["B2"].style = discord.ButtonStyle.primary
         for element in self.children:
             element.disabled = True
-        embed, fichier = plateau_tutoriel(interaction.user.display_name, self.carte, bouton.position, capture)
+        embed, fichier = await asyncio.to_thread(
+            plateau_tutoriel, interaction.user.display_name, self.carte, bouton.position, capture
+        )
         await interaction.response.edit_message(
             embed=embed, attachments=[fichier], content=f"**{self.carte} en {bouton.position}**\n{bilan}\nRejoue avec /plateau pour essayer un autre côté.",
             view=self,

@@ -1,3 +1,5 @@
+import asyncio
+
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -58,5 +60,5 @@ class Commandes(commands.Cog):
         if carte is None:
             await interaction.response.send_message("Plat introuvable. Choisis une suggestion ou ouvre /cartes.", ephemeral=True)
             return
-        embed, fichier = fiche(carte)
+        embed, fichier = await asyncio.to_thread(fiche, carte)
         await interaction.response.send_message(embed=embed, file=fichier, ephemeral=True)

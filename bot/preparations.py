@@ -52,6 +52,7 @@ def retrouver(serveur, joueur):
             (serveur, joueur),
         ).fetchone()
 
+
 def initialiser_parties():
     with closing(sqlite3.connect(BASE)) as db, db:
         db.execute("""
@@ -66,7 +67,7 @@ def initialiser_parties():
 def creer_partie(message, serveur, salon, partie, origine=None):
     with closing(sqlite3.connect(BASE)) as db, db:
         db.execute("INSERT INTO parties VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                   (message, serveur, salon, *partie.joueurs, json.dumps(partie.sauvegarde()), partie.coups, origine))
+                   (message, serveur, salon, *partie.joueurs, json.dumps(vars(partie)), partie.coups, origine))
 
 
 def lire_partie(message):
@@ -75,8 +76,31 @@ def lire_partie(message):
     return Manche.restaurer(json.loads(ligne[0])) if ligne else None
 
 
+def jouer_tour(message, tour, joueur, nom, case):
+    # Le SELECT se termine avant la réflexion de l'IA. Les autres parties
+    # peuvent donc continuer à écrire dans SQLite pendant le calcul.
+    with closing(sqlite3.connect(BASE)) as db, db:
+        ligne = db.execute("SELECT etat FROM parties WHERE message=?", (message,)).fetchone()
+        if ligne is None:
+            raise ValueError("Partie introuvable.")
+        avant = ligne[0]
+        partie = Manche.restaurer(json.loads(avant))
+        if partie.coups != tour:
+            raise ValueError("Ce choix appartient à un ancien tour.")
+
+        partie.jouer_tour(joueur, nom, case)
+        # Les deux coups sont enregistrés ensemble, uniquement si personne
+        # n'a modifié la partie entre la lecture et l'écriture.
+        resultat = db.execute("""
+            UPDATE parties SET etat=?, coups=? WHERE message=? AND etat=?
+        """, (json.dumps(vars(partie)), partie.coups, message, avant))
+        if resultat.rowcount != 1:
+            raise ValueError("La partie a changé entre-temps.")
+    return partie
+
+
 def modifier_partie(message, operation):
-    # Relire sous verrou garantit qu'un double clic ne peut pas jouer deux tours.
+    # Les modifications courtes (pseudos, revanche) restent sous verrou.
     with closing(sqlite3.connect(BASE)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         ligne = db.execute("SELECT etat FROM parties WHERE message=?", (message,)).fetchone()
@@ -85,7 +109,7 @@ def modifier_partie(message, operation):
         partie = Manche.restaurer(json.loads(ligne[0]))
         operation(partie)
         db.execute("UPDATE parties SET etat=?, coups=? WHERE message=?",
-                   (json.dumps(partie.sauvegarde()), partie.coups, message))
+                   (json.dumps(vars(partie)), partie.coups, message))
     return partie
 
 

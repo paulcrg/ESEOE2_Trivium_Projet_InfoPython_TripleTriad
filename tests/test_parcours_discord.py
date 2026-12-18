@@ -174,6 +174,21 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         await afficher_preparation(reprise)
         self.assertIsInstance(reprise.edit_original_response.await_args.kwargs["view"], MainPrivee)
 
+    async def test_groq_laisse_le_menu_ouvert_sans_lancer_de_partie(self):
+        from bot.interface import ChoixIA
+
+        vue = ChoixIA()
+        niveaux = [option.value for option in vue.choisir.options]
+        self.assertEqual(niveaux, ["Facile", "Intermédiaire", "Minimax", "Expert", "Groq"])
+        clic = interaction(11, self.message)
+        vue.choisir._values = ["Groq"]
+        await vue.choisir.callback(clic)
+        self.assertIs(clic.response.edit_message.await_args.kwargs["view"], vue)
+        self.assertFalse(vue.lancement)
+        self.assertFalse(vue.is_finished())
+        self.assertEqual(base.parties_joueur(1, 11), [])
+        self.message.channel.send.assert_not_awaited()
+
     async def test_lancement_ia_ouvre_la_main_dans_le_menu_prive(self):
         from bot.interface import ChoixIA
 
@@ -184,7 +199,7 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(id=identifiant, guild=self.message.guild, channel=self.message.channel)
 
         self.message.channel.get_partial_message = reference
-        for identifiant, niveau in enumerate(("Facile", "Tactique", "Stratégique"), 100):
+        for identifiant, niveau in enumerate(("Facile", "Tactique", "Stratégique", "Intermédiaire", "Minimax", "Expert"), 100):
             with self.subTest(niveau=niveau):
                 clic = interaction(11, self.message)
                 clic.id = identifiant

@@ -1,0 +1,38 @@
+"""Lancer avec python -m tests.mesure_ia depuis la racine du projet."""
+
+import random
+from statistics import median
+from time import perf_counter
+
+from bot.manche import Manche
+
+
+def positions():
+    # Chaque niveau aura les mêmes mains et les mêmes cases occupées.
+    exemples = {1: [], 3: [], 5: [], 7: []}
+    for seed in range(32):
+        random.seed(seed)
+        partie = Manche.nouvelle(11, 0)
+        for tour in range(1, 8):
+            partie.jouer(partie.joueurs[partie.tour], *random.choice(partie.choix()))
+            if tour in exemples:
+                exemples[tour].append(Manche.restaurer(partie.sauvegarde()))
+    return exemples
+
+
+if __name__ == "__main__":
+    exemples = positions()
+    print("Durée médiane du calcul en ms, hors Discord, images et SQLite")
+    print("Niveau            Tour 2    Tour 4    Tour 6    Tour 8")
+    for niveau in ("Facile", "Intermédiaire", "Minimax", "Expert"):
+        print(f"{niveau:15}", end="")
+        for parties in exemples.values():
+            temps = []
+            for partie in parties:
+                partie.niveau_ia = niveau
+                debut = perf_counter()
+                coup = partie.coup_ia()
+                temps.append(1000 * (perf_counter() - debut))
+                assert coup in partie.choix()
+            print(f"{median(temps):10.4f}", end="")
+        print()
