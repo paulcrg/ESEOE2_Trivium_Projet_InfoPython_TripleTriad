@@ -15,7 +15,14 @@ class Commandes(commands.Cog):
         await interaction.response.send_message("Pong ! Trivium est en ligne.")
 
     @app_commands.command(name="aide", description="Afficher les commandes de Trivium")
-    async def aide(self, interaction: discord.Interaction):
+    async def aide(self, interaction: discord.Interaction) -> None:
+        await self.afficher_aide(interaction)
+
+    @app_commands.command(name="help", description="Afficher les commandes de Trivium")
+    async def help(self, interaction: discord.Interaction) -> None:
+        await self.afficher_aide(interaction)
+
+    async def afficher_aide(self, interaction: discord.Interaction) -> None:
         await interaction.response.send_message(
             "**Commandes de Trivium**\n"
             "/menu — Ouvrir le menu\n"
@@ -25,7 +32,7 @@ class Commandes(commands.Cog):
             "/reprendre — Retrouver ton plateau sauvegardé\n"
             "/cartes — Parcourir les plats ou chercher une carte par nom\n"
             "/ping — Vérifier que le bot répond\n"
-            "/aide — Afficher cette liste",
+            "/aide ou /help — Afficher cette liste",
             ephemeral=True,
         )
 
@@ -35,7 +42,8 @@ class Commandes(commands.Cog):
 
     @app_commands.command(name="jouer", description="Défier un membre ou choisir une IA")
     async def jouer(self, interaction: discord.Interaction):
-        await interaction.response.send_message("Contre qui veux-tu jouer ?", view=ChoixMode(), ephemeral=True)
+        choix = ChoixMode()
+        await interaction.response.send_message(choix.texte(), view=choix, ephemeral=True)
 
     @app_commands.command(name="regles", description="Lire les règles de Triple Triad")
     async def regles(self, interaction: discord.Interaction):

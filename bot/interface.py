@@ -9,6 +9,7 @@ from bot.preparations import lire_partie, parties_joueur, retrouver
 from bot.parties import Reprises, retourner, creer_solo, ouvrir_main, verrou
 from bot.catalogue import Catalogue
 from bot.visuels import CASSIS
+from jeu.regles import resume
 
 
 REGLES = (
@@ -20,7 +21,15 @@ REGLES = (
     "compare les deux valeurs en contact. Si la tienne est strictement supérieure, "
     "tu captures cette carte. Une égalité ne change rien.\n\n"
     "Après neuf poses, compte les cartes de chaque camp, y compris la carte encore "
-    "en main. Le meilleur score gagne. À 5–5, il y a égalité."
+    "en main. Le meilleur score gagne. À 5–5, il y a égalité.\n\n"
+    "**Chaque côté est testé**. Une pose peut prendre de 0 à 4 cartes, sans diagonale. "
+    "Une carte peut être reprise dès le coup suivant.\n"
+    "**Open** révèle les cartes restantes aux deux joueurs.\n"
+    "**Identique** retourne les cartes adverses si au moins deux contacts sont à égalité.\n"
+    "**Plus** retourne les cartes adverses dont les sommes en contact sont égales. "
+    "Un allié peut compléter la paire. Ces prises spéciales déclenchent un **combo** "
+    "par supériorité stricte à partir des cartes retournées.\n"
+    "**Mort subite** relance à 5–5 avec les cinq cartes contrôlées par chaque camp."
 )
 
 
@@ -58,7 +67,8 @@ async def afficher_preparation(interaction):
 
 
 class ChoixIA(discord.ui.View):
-    def __init__(self):
+    def __init__(self, options=()):
+        self.options = tuple(options)
         super().__init__(timeout=180)
         self.lancement = False
 
@@ -94,7 +104,7 @@ class ChoixIA(discord.ui.View):
         else:
             await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            message = creer_solo(interaction, niveau)
+            message = creer_solo(interaction, niveau, options=self.options)
         except (discord.HTTPException, sqlite3.Error):
             self.lancement = False
             logging.exception("Impossible d’ouvrir le plateau IA")
@@ -106,13 +116,50 @@ class ChoixIA(discord.ui.View):
 
 
 class ChoixMode(discord.ui.View):
-    @discord.ui.button(label="Défier un joueur", style=discord.ButtonStyle.primary)
-    async def choisir_duel(self, interaction, bouton):
-        await interaction.response.edit_message(content="Qui veux-tu défier ?", view=ChoixAdversaire())
+    """Le joueur choisit ses règles avant de sélectionner un adversaire."""
 
-    @discord.ui.button(label="Affronter l’IA", style=discord.ButtonStyle.primary)
-    async def choisir_ia(self, interaction, bouton):
-        await interaction.response.edit_message(content="Quelle IA veux-tu affronter ?", view=ChoixIA())
+    def __init__(self, options: tuple[str, ...] = ("cache",)):
+        super().__init__(timeout=180)
+        self.options = options
+        for cle, label, ligne in (
+            ("cache", "Classique", 0), ("open", "Open", 0),
+            ("identique", "Identique", 1), ("plus", "Plus", 1), ("mort", "Mort subite", 1),
+        ):
+            style = discord.ButtonStyle.success if cle in options else discord.ButtonStyle.secondary
+            bouton = discord.ui.Button(label=label, style=style, row=ligne)
+
+            async def modifier(interaction: discord.Interaction, choix: str = cle) -> None:
+                options = list(self.options)
+                if choix in ("cache", "open"):
+                    options[0] = choix
+                elif choix in options:
+                    options.remove(choix)
+                else:
+                    options.append(choix)
+                nouvelle = ChoixMode(tuple(options))
+                await interaction.response.edit_message(content=nouvelle.texte(), view=nouvelle)
+                self.stop()
+
+            bouton.callback = modifier
+            self.add_item(bouton)
+
+    def texte(self) -> str:
+        return (
+            f"**Règles de la partie** · {resume(self.options)}\n"
+            "Classique garde les mains cachées. Open montre la main adverse.\n"
+            "Identique et Plus activent les combos. Mort subite départage les 5–5.\n"
+            "Les options actives sont en vert. Choisis ensuite ton adversaire."
+        )
+
+    @discord.ui.button(label="Défier un joueur", style=discord.ButtonStyle.primary, row=2)
+    async def choisir_duel(self, interaction: discord.Interaction, bouton: discord.ui.Button) -> None:
+        await interaction.response.edit_message(content=f"**{resume(self.options)}** · Qui veux-tu défier ?",
+                                                view=ChoixAdversaire(self.options))
+
+    @discord.ui.button(label="Affronter l’IA", style=discord.ButtonStyle.primary, row=2)
+    async def choisir_ia(self, interaction: discord.Interaction, bouton: discord.ui.Button) -> None:
+        await interaction.response.edit_message(content=f"**{resume(self.options)}** · Quelle difficulté ?",
+                                                view=ChoixIA(self.options))
 
 
 class MenuAccueil(discord.ui.View):
@@ -122,10 +169,11 @@ class MenuAccueil(discord.ui.View):
 
     @discord.ui.button(label="Jouer", style=discord.ButtonStyle.success, custom_id="trivium:jouer")
     async def jouer(self, interaction, bouton):
+        choix = ChoixMode()
         if interaction.message.flags.ephemeral:
-            await interaction.response.edit_message(content="Contre qui veux-tu jouer ?", embed=None, view=ChoixMode())
+            await interaction.response.edit_message(content=choix.texte(), embed=None, view=choix)
         else:
-            await interaction.response.send_message("Contre qui veux-tu jouer ?", view=ChoixMode(), ephemeral=True)
+            await interaction.response.send_message(choix.texte(), view=choix, ephemeral=True)
 
     @discord.ui.button(label="Règles du jeu", style=discord.ButtonStyle.secondary, custom_id="trivium:regles")
     async def regles(self, interaction, bouton):

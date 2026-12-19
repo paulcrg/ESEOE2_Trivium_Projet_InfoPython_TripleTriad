@@ -44,6 +44,7 @@ class TriviumBot(commands.Bot):
 
 
 if __name__ == "__main__":
+    print(f"Trivium | Classique + Open | {Path(__file__).resolve()}")
     load_dotenv(Path(__file__).with_name(".env"))
     token = os.getenv("DISCORD_TOKEN")
     serveur_id = os.getenv("DISCORD_GUILD_ID", "")

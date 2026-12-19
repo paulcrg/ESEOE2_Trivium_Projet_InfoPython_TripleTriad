@@ -62,6 +62,16 @@ def initialiser_parties():
                 coups INTEGER NOT NULL, origine INTEGER UNIQUE
             )
         """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS journal_coups (
+                message INTEGER NOT NULL, manche INTEGER NOT NULL, tour INTEGER NOT NULL,
+                date_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                camp INTEGER NOT NULL, mode TEXT NOT NULL, regles TEXT NOT NULL,
+                carte TEXT NOT NULL, position TEXT NOT NULL, prises TEXT NOT NULL,
+                score TEXT NOT NULL, detail TEXT NOT NULL,
+                PRIMARY KEY (message, manche, tour)
+            )
+        """)
 
 
 def creer_partie(message, serveur, salon, partie, origine=None):
@@ -76,7 +86,8 @@ def lire_partie(message):
     return Manche.restaurer(json.loads(ligne[0])) if ligne else None
 
 
-def jouer_tour(message, tour, joueur, nom, case):
+def jouer_tour(message: int, tour: int, joueur: int, nom: str, case: int,
+               etapes: list[Manche] | None = None) -> Manche:
     # Le SELECT se termine avant la réflexion de l'IA. Les autres parties
     # peuvent donc continuer à écrire dans SQLite pendant le calcul.
     with closing(sqlite3.connect(BASE)) as db, db:
@@ -85,10 +96,11 @@ def jouer_tour(message, tour, joueur, nom, case):
             raise ValueError("Partie introuvable.")
         avant = ligne[0]
         partie = Manche.restaurer(json.loads(avant))
-        if partie.coups != tour:
+        if partie.version != tour:
             raise ValueError("Ce choix appartient à un ancien tour.")
 
-        partie.jouer_tour(joueur, nom, case)
+        coups = []
+        partie.jouer_tour(joueur, nom, case, coups, etapes)
         # Les deux coups sont enregistrés ensemble, uniquement si personne
         # n'a modifié la partie entre la lecture et l'écriture.
         resultat = db.execute("""
@@ -96,6 +108,16 @@ def jouer_tour(message, tour, joueur, nom, case):
         """, (json.dumps(vars(partie)), partie.coups, message, avant))
         if resultat.rowcount != 1:
             raise ValueError("La partie a changé entre-temps.")
+        # Même transaction que la sauvegarde. Aucun coup fictif ou doublon.
+        for coup in coups:
+            db.execute("""
+                INSERT INTO journal_coups
+                (message, manche, tour, camp, mode, regles, carte, position, prises, score, detail)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (message, coup["manche"], coup["tour"], coup["camp"],
+                  partie.niveau_ia or "Duel", ",".join(partie.options) or "classique",
+                  coup["carte"], coup["position"], ", ".join(coup["prises"]) or "—",
+                  "{}–{}".format(*coup["scores"]), json.dumps(coup, ensure_ascii=False)))
     return partie
 
 

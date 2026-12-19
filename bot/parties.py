@@ -8,8 +8,10 @@ import discord
 from bot import preparations as base
 from bot.catalogue import valeurs_chiffrees
 from bot.manche import CASES, NOM_BOT, Manche
+from jeu.regles import resume
 from bot.visuels import CASSIS, dessiner_plateau, image_plateau, titre_partie
 
+DUREE_POSE = 1.8
 DELAI_RETOUR = 0.20
 SEUIL_LENT = 0.8
 _verrous = WeakValueDictionary()
@@ -71,8 +73,7 @@ def presentation(partie, serveur=None, image=None):
         vue = Plateau()
     embed = discord.Embed(title=titre_partie(partie, pseudos), colour=CASSIS,
                           description=f"{entete}\n{statut}")
-    if partie.dernier:
-        embed.add_field(name="Dernier tour", value=partie.dernier, inline=False)
+    embed.set_footer(text=bilan(partie))
     if partie.demandeur_revanche:
         embed.add_field(name="Revanche", value=f"<@{partie.demandeur_revanche}> propose de rejouer.")
     embed.set_image(url="attachment://plateau.jpg")
@@ -122,31 +123,31 @@ async def actualiser(message):
         vue.remove_item(vue.revanche)
         vue.add_item(discord.ui.Button(label="Voir la revanche",
                      url=lien(message.guild.id, message.channel.id, suite[0])))
-        rendu["embed"].remove_field(1)
+        rendu["embed"].clear_fields()
     await message.edit(**rendu)
     return partie
 
 
-async def ouvrir_partie(message, premier, second, niveau="", origine=None, pseudos=None):
-    partie = Manche.nouvelle(premier, second, niveau)
+async def ouvrir_partie(message, premier, second, niveau="", origine=None, pseudos=None, options=()):
+    partie = Manche.nouvelle(premier, second, niveau, options)
     partie.pseudos = pseudos
     base.creer_partie(message.id, message.guild.id, message.channel.id, partie, origine)
     rendu = await rendu_public(message, partie)
     await message.edit(**rendu)
 
 
-def creer_solo(interaction, niveau, origine=None):
+def creer_solo(interaction, niveau, origine=None, options=()):
     # Identifiant durable de la manche, indépendant du message privé utilisé à la reprise.
     message = interaction.channel.get_partial_message(interaction.id)
-    partie = Manche.nouvelle(interaction.user.id, 0, niveau)
+    partie = Manche.nouvelle(interaction.user.id, 0, niveau, options)
     partie.solo_prive = True
     partie.pseudos = [interaction.user.display_name, NOM_BOT]
     base.creer_partie(message.id, interaction.guild_id, interaction.channel_id, partie, origine)
     return message
 
 
-async def nouveau_plateau(salon, premier, second, niveau="", origine=None, pseudos=None):
-    partie = Manche.nouvelle(premier, second, niveau)
+async def nouveau_plateau(salon, premier, second, niveau="", origine=None, pseudos=None, options=()):
+    partie = Manche.nouvelle(premier, second, niveau, options)
     partie.pseudos = pseudos
     serveur = salon.guild
     image = await asyncio.to_thread(image_plateau, partie, noms_plateau(partie, serveur))
@@ -161,18 +162,28 @@ async def nouveau_plateau(salon, premier, second, niveau="", origine=None, pseud
     return message
 
 
+def bilan(partie: Manche) -> str:
+    return f"{resume(partie.options)} · Manche {partie.numero}"
+
+
 async def presentation_main(message, partie, camp, plateau=None):
-    """Le fichier contient seulement les cartes du joueur qui a ouvert sa main."""
+    """La main adverse est réservée aux participants ayant choisi Open."""
     main = partie.mains[camp]
     pseudos = noms_plateau(partie, message.guild)
     image = await asyncio.to_thread(image_plateau, partie, pseudos, camp, plateau)
     cases = [f"{CASES[i]} : {nom} ({pseudos[partie.camps[i]]})"
              for i, nom in enumerate(partie.plateau) if nom]
     cartes = [f"{i+1}. {nom} : {valeurs_chiffrees(partie.valeurs[nom])}" for i, nom in enumerate(main)]
-    description = "Plateau : " + (", ".join(cases) or "vide") + ". Ta main : " + ", ".join(cartes)
+    description = (f"{pseudos[0]} {partie.score(0)} – {partie.score(1)} {pseudos[1]}. "
+                   "Plateau : " + (", ".join(cases) or "vide") + ". Ta main : " + ", ".join(cartes))
+    if "open" in partie.options:
+        # L'image contient les deux mains. Leur texte reste disponible aux lecteurs d'écran.
+        autres = [f"{nom} : {valeurs_chiffrees(partie.valeurs[nom])}" for nom in partie.mains[1-camp]]
+        description += ". Main adverse : " + (", ".join(autres) or "vide")
     fichier = discord.File(image, filename="main.jpg", description=description[:1024])
     embed = discord.Embed(title=titre_partie(partie, pseudos), colour=CASSIS)
     embed.set_image(url="attachment://main.jpg")
+    embed.set_footer(text=bilan(partie))
     if partie.coups == 9:
         premier, second = partie.score(0), partie.score(1)
         if premier == second:
@@ -185,12 +196,12 @@ async def presentation_main(message, partie, camp, plateau=None):
         vue = FinSolo(message) if partie.solo_prive else bouton_lien(lien(message.guild.id, message.channel.id, message.id))
     elif partie.tour != camp:
         texte = "Au tour de ton adversaire. Ta main se mettra à jour ici."
-        vue = Attente(message, partie.joueurs[camp], partie.coups)
+        vue = Attente(message, partie.joueurs[camp], partie.version)
     else:
         texte = f"Tour {partie.coups+1}/9 · Choisis un plat, puis sa case."
         vue = MainPrivee(message, partie, camp)
-    if partie.dernier:
-        texte = partie.dernier + "\n" + texte
+    if partie.numero > 1 and not partie.coups:
+        texte = f"Mort subite · Manche {partie.numero}\n{texte}"
     return dict(content=texte, embed=embed, attachments=[fichier], view=vue,
                 allowed_mentions=discord.AllowedMentions.none())
 
@@ -253,7 +264,7 @@ async def changer_selection(interaction, message, joueur, coups, selection=None)
         if partie is None:
             await editer(content="Partie introuvable.", embed=None, attachments=[], view=None)
             return
-        if partie.coups != coups:
+        if partie.version != coups:
             if not differe:
                 await interaction.response.defer()
             await afficher_main(interaction, message, partie, joueur)
@@ -328,7 +339,8 @@ class CasesPrivees(discord.ui.View):
         self.message = message
         self.joueur = joueur
         self.nom = nom
-        self.tour = partie.coups
+        self.tour = partie.version
+        self.etapes = []
         self.en_cours = False
         for i, position in enumerate(CASES):
             bouton = discord.ui.Button(label=position, row=i//3, disabled=partie.plateau[i] is not None)
@@ -344,8 +356,9 @@ class CasesPrivees(discord.ui.View):
 
     async def preparer(self, case):
         debut = perf_counter()
+        self.etapes.clear()
         partie = await asyncio.to_thread(
-            base.jouer_tour, self.message.id, self.tour, self.joueur, self.nom, case
+            base.jouer_tour, self.message.id, self.tour, self.joueur, self.nom, case, self.etapes
         )
         jeu = perf_counter() - debut
         partie = await retrouver_pseudos(self.message, partie)
@@ -356,7 +369,9 @@ class CasesPrivees(discord.ui.View):
             noms = noms_plateau(partie, self.message.guild)
             plateau = await asyncio.to_thread(dessiner_plateau, partie, noms)
         camp = partie.joueurs.index(self.joueur)
-        main = await presentation_main(self.message, partie, camp, plateau)
+        # On prépare uniquement l'image à afficher en premier.
+        etat = self.etapes[-1] if self.etapes else partie
+        main = await presentation_main(self.message, etat, camp, None if self.etapes else plateau)
         return partie, plateau, main, jeu, perf_counter() - debut - jeu
 
     async def poser(self, interaction, case):
@@ -412,16 +427,41 @@ class CasesPrivees(discord.ui.View):
                     await afficher_main(interaction, self.message, partie, self.joueur)
                 return
 
+            pause = 0
+            if self.etapes:
+                intermediaire = self.etapes.pop()
+                apercu = main
+                apercu["view"] = None
+                annonce = "5–5 · Mort subite…" if intermediaire.coups == 9 else "Trivium prépare sa réponse…"
+                apercu["content"] = f"**{annonce}**"
+                editer = interaction.response.edit_message if direct else interaction.edit_original_response
+                try:
+                    await editer(**apercu)
+                except (discord.HTTPException, TimeoutError):
+                    logging.warning("Affichage intermédiaire indisponible", exc_info=True)
+                else:
+                    direct = False
+                    pause = DUREE_POSE
+
+                # La génération du plateau final se fait pendant la pause, sans
+                # attendre 1,8 s de plus si l'aperçu n'a pas pu être envoyé.
+                camp = partie.joueurs.index(self.joueur)
+                final = presentation_main(self.message, partie, camp, plateau)
+                if pause:
+                    main, _ = await asyncio.gather(final, asyncio.sleep(pause))
+                else:
+                    main = await final
+
             debut_envoi = perf_counter()
             await mettre_a_jour_ecrans(self.message, partie, interaction, plateau, main, direct)
             fin = perf_counter()
-            if fin - debut >= SEUIL_LENT:
+            if fin - debut - pause >= SEUIL_LENT:
                 logging.warning(
                     "Tour lent (%s) | attente %.0f ms | jeu et SQLite %.0f ms | "
                     "rendu joueur %.0f ms | confirmation en parallèle %.0f ms | "
                     "mise à jour des écrans %.0f ms | total %.0f ms",
                     partie.niveau_ia or "Duel", attente * 1000, jeu * 1000, rendu * 1000,
-                    confirmation * 1000, (fin - debut_envoi) * 1000, (fin - debut) * 1000,
+                    confirmation * 1000, (fin - debut_envoi) * 1000, (fin - debut - pause) * 1000,
                 )
 
 
@@ -432,7 +472,7 @@ class MainPrivee(discord.ui.View):
             bouton = discord.ui.Button(label=f"{numero} · {nom}", row=0)
 
             async def choisir(interaction, plat=nom):
-                await changer_selection(interaction, message, partie.joueurs[camp], partie.coups, plat)
+                await changer_selection(interaction, message, partie.joueurs[camp], partie.version, plat)
                 self.stop()
 
             bouton.callback = choisir
@@ -471,7 +511,7 @@ class FinSolo(discord.ui.View):
             if suite:
                 message = interaction.channel.get_partial_message(suite[0])
             else:
-                message = creer_solo(interaction, partie.niveau_ia, self.message.id)
+                message = creer_solo(interaction, partie.niveau_ia, self.message.id, partie.options)
             async with verrou(message.id):
                 await afficher_main(interaction, message, base.lire_partie(message.id), interaction.user.id)
 
@@ -506,7 +546,7 @@ class Fin(discord.ui.View):
                 noms = noms_plateau(partie, avant.guild)
                 if not partie.niveau_ia:
                     noms = list(reversed(noms))
-                await nouveau_plateau(avant.channel, premier, second, partie.niveau_ia, avant.id, noms)
+                await nouveau_plateau(avant.channel, premier, second, partie.niveau_ia, avant.id, noms, partie.options)
                 await actualiser(avant)
             else:
                 def demander(manche):

@@ -6,7 +6,7 @@ from unicodedata import normalize
 from PIL import Image, ImageDraw, ImageFont
 from resvg_py import svg_to_bytes
 
-from bot.manche import CASES
+from bot.manche import CASES, Manche
 from jeu.carte import CATALOGUE_CARTES, Carte
 from jeu.noms import cle_nom
 
@@ -17,6 +17,7 @@ IVOIRE = "#FFF6E6"
 ENCRE = "#302835"
 VIDE = "#60475C"
 TUILE = (300, 250)
+LARGEUR_MAIN = 216
 MARGE = 16
 ESPACE = 12
 
@@ -44,7 +45,7 @@ def illustration(nom):
     with Image.open(BytesIO(octets)) as source:
         dessin = source.convert("RGBA")
     dessin = dessin.crop(dessin.getchannel("A").getbbox())
-    dessin.thumbnail((216, 91), Image.Resampling.LANCZOS)
+    dessin.thumbnail((204, 84), Image.Resampling.LANCZOS)
     return dessin
 
 
@@ -57,9 +58,9 @@ def abreger(texte, fonte, largeur):
     return texte + "…"
 
 
-def dessiner_carte(image, x, y, nom, valeurs, camp, etiquette, position=""):
+def dessiner_carte(image, x, y, nom, valeurs, camp, etiquette, position="", largeur_carte=300):
     d = ImageDraw.Draw(image)
-    w, h = TUILE
+    w, h = largeur_carte, TUILE[1]
     cadre = (x, y, x + w - 1, y + h - 1)
     if nom is None:
         d.rounded_rectangle(cadre, radius=17, fill=VIDE)
@@ -89,8 +90,8 @@ def dessiner_carte(image, x, y, nom, valeurs, camp, etiquette, position=""):
     if position:
         d.text((x+w-15, y+19), position, font=police(17, True), fill=bandeau, anchor="rm")
 
-    for valeur, (dx, dy) in zip(valeurs, ((150, 61), (274, 128), (150, 224), (26, 128))):
-        d.text((x+dx, y+dy), Carte.formaterValeur(valeur), font=police(35, True),
+    for valeur, (dx, dy) in zip(valeurs, ((w//2, 64), (w-26, 128), (w//2, 224), (26, 128))):
+        d.text((x+dx, y+dy), Carte.formaterValeur(valeur), font=police(43 if camp is not None else 35, True),
                fill=accent, anchor="mm")
     plat = illustration(nom)
     if plat is not None:
@@ -130,9 +131,10 @@ def fond_partie():
 @lru_cache(maxsize=128)
 def tuile_de_jeu(largeur, nom, valeurs, camp, etiquette, position):
     # Même dessin pour la main et le plateau. Seule la taille change.
-    tuile = Image.new("RGBA", TUILE)
-    dessiner_carte(tuile, 0, 0, nom, valeurs, camp, etiquette, position)
-    hauteur = round(largeur * TUILE[1] / TUILE[0])
+    base = 364 if largeur == LARGEUR_MAIN else TUILE[0]
+    tuile = Image.new("RGBA", (base, TUILE[1]))
+    dessiner_carte(tuile, 0, 0, nom, valeurs, camp, etiquette, position, base)
+    hauteur = round(largeur * TUILE[1] / base)
     return tuile.resize((largeur, hauteur), Image.Resampling.LANCZOS)
 
 
@@ -165,16 +167,35 @@ def case_vide(case):
     return tuile
 
 
-def dessiner_plateau(partie, pseudos):
-    """La grille commune ne contient jamais de carte en main."""
-    image = fond_partie().copy()
+def reperes(dessin: ImageDraw.ImageDraw, partie) -> None:
+    """Le dernier coup reste lisible même si le joueur arrive après la pose."""
+    if partie.derniere_case is None:
+        return
+    menthe = "#8DE8C5"
+    for case in [partie.derniere_case, *partie.retournees]:
+        l, c = divmod(case, 3)
+        x, y = 247 + c * 185, 143 + l * 156
+        couleur = IVOIRE if case == partie.derniere_case else menthe
+        dessin.rounded_rectangle((x-3, y-3, x+179, y+150), 12, outline=couleur, width=3)
+
+
+@lru_cache(maxsize=48)
+def etiquette_score(camp: int, points: int, nom: str) -> Image.Image:
+    # Un même score peut rester affiché plusieurs tours ou revenir après une reprise.
+    x = (118, 922)[camp]
+    couleur = ("#96E2F0", "#FFD080")[camp]
+    image = fond_partie().crop((x-110, 300, x+110, 490))
     dessin = ImageDraw.Draw(image)
-    tour = min(partie.coups + 1, 9)
-    statut = "FIN" if partie.coups == 9 else "TOUR"
-    dessin.text((1008, 28), statut, font=police(15, True), fill="#F4D4E1", anchor="rm")
-    dessin.text((1008, 59), f"{tour:02} / 09", font=police(27, True), fill=IVOIRE, anchor="rm")
-    noms = [abreger(nom, police(22, True), 245 if partie.niveau_ia else 315) for nom in pseudos]
-    dessin.text((29, 113), titre_partie(partie, noms), font=police(22, True), fill=IVOIRE, anchor="lm")
+    dessin.text((112, 69), str(points), font=police(104, True), anchor="mm",
+                fill="#332034", stroke_width=6, stroke_fill="#332034")
+    dessin.text((110, 67), str(points), font=police(104, True), anchor="mm", fill=couleur)
+    dessin.rounded_rectangle((27, 132, 193, 137), radius=2, fill=couleur)
+    dessin.text((110, 163), abreger(nom, police(22, True), 200), font=police(22, True),
+                fill=IVOIRE, anchor="mm", stroke_width=3, stroke_fill="#372137")
+    return image
+
+
+def progression(dessin: ImageDraw.ImageDraw, partie) -> None:
     for numero in range(9):
         x = 770 + numero * 27
         couleur = "#735269"
@@ -183,6 +204,22 @@ def dessiner_plateau(partie, pseudos):
         elif numero == partie.coups:
             couleur = "#FFDEEF"
         dessin.rounded_rectangle((x, 108, x + 21, 115), 2, fill=couleur)
+    mode = "Solo   /   " + partie.niveau_ia if partie.niveau_ia else "Duel"
+    visibilite = "Open" if "open" in partie.options else "Classique"
+    dessin.text((30, 113), f"{mode}   ·   {visibilite}", font=police(21, True), fill=IVOIRE, anchor="lm")
+
+
+def dessiner_plateau(partie, pseudos):
+    """La grille commune ne contient jamais de carte en main."""
+    image = fond_partie().crop((0, 0, 1040, 625))
+    dessin = ImageDraw.Draw(image)
+    tour = min(partie.coups + 1, 9)
+    statut = "FIN" if partie.coups == 9 else "TOUR"
+    dessin.text((1008, 28), statut, font=police(15, True), fill="#F4D4E1", anchor="rm")
+    dessin.text((1008, 59), f"{tour:02} / 09", font=police(27, True), fill=IVOIRE, anchor="rm")
+    progression(dessin, partie)
+    for camp, x in enumerate((8, 812)):
+        image.paste(etiquette_score(camp, partie.score(camp), pseudos[camp]), (x, 300))
 
     for case, nom in enumerate(partie.plateau):
         ligne, colonne = divmod(case, 3)
@@ -194,32 +231,93 @@ def dessiner_plateau(partie, pseudos):
         else:
             placer_carte(image, x, y, 177, nom, partie.valeurs[nom], camp, pseudos[camp], CASES[case])
 
+    reperes(dessin, partie)
     return image
 
 
-def image_plateau(partie, pseudos, camp_main=None, plateau=None):
-    if plateau is None:
-        image = dessiner_plateau(partie, pseudos)
-    else:
-        # En duel, seul le fond sans main est partagé entre les trois rendus.
-        image = plateau.copy() if camp_main is not None else plateau
+@lru_cache(maxsize=2)
+def fond_prive(open_actif: bool) -> Image.Image:
+    # Une rangée de 192 px par main. On élargit seulement les motifs latéraux.
+    largeur, haut = (1344, 324) if open_actif else (1152, 132)
+    fond = fond_partie()
+    image = Image.new("RGB", (largeur, haut + 492 + 192), "#291D2C")
+    milieu = fond.crop((460, 0, 765, 132))
+    image.paste(milieu.resize((largeur - 735, 132)), (460, 0))
+    marge = (largeur - 574) // 2
+    for gauche, x in ((0, 0), (807, largeur - marge)):
+        bord = fond.crop((gauche, 132, gauche + 233, 624))
+        image.paste(bord.resize((marge, 492)), (x, haut))
+    d = ImageDraw.Draw(image)
+    if open_actif:
+        d.line((0, haut - 2, largeur, haut - 2), fill="#91647F", width=2)
+    d.line((0, haut + 492, largeur, haut + 492), fill="#91647F", width=2)
+    return image
 
-    if camp_main is None:
-        image = image.crop((0, 0, 1040, 625))
-    else:
-        dessin = ImageDraw.Draw(image)
-        main = partie.mains[camp_main]
-        dessin.text((30, 653), "Ta main", font=police(29, True), fill=IVOIRE, anchor="lm")
-        unite = "CARTE" if len(main) == 1 else "CARTES"
-        dessin.text((1009, 653), f"{len(main)} {unite}", font=police(16, True), fill="#F4D4E1", anchor="rm")
-        if main:
-            largeur = min(233, (image.width - 56 - 12 * (len(main)-1)) // len(main))
-            debut = (image.width - len(main) * largeur - (len(main)-1) * 12) // 2
-            for i, nom in enumerate(main):
-                x = debut + i * (largeur + 12)
-                placer_carte(image, x, 678, largeur, nom, partie.valeurs[nom], camp_main, f"Carte {i+1}")
+
+def rangee(image: Image.Image, partie: Manche, camp: int, y: int, largeur: int,
+           adversaire: str | None = None) -> None:
+    main = partie.mains[camp]
+    debut = (image.width - len(main) * (largeur + ESPACE) + ESPACE) // 2
+    for i, nom in enumerate(main):
+        x = debut + i * (largeur + ESPACE)
+        etiquette = adversaire if adversaire is not None else f"Carte {i+1}"
+        placer_carte(image, x, y, largeur, nom, partie.valeurs[nom], camp, etiquette)
+
+
+def vue_privee(plateau: Image.Image, partie: Manche, pseudos: list[str], camp: int) -> Image.Image:
+    open_actif = "open" in partie.options
+    image = fond_prive(open_actif).copy()
+    haut = 324 if open_actif else 132
+    marge = (image.width - 574) // 2
+    # Garder le bandeau et la grille à leur taille d’origine dans les deux modes.
+    image.paste(plateau.crop((0, 0, 460, 132)), (0, 0))
+    image.paste(plateau.crop((765, 0, 1040, 132)), (image.width - 275, 0))
+    image.paste(plateau.crop((233, 132, 807, 624)), (marge, haut))
+    d = ImageDraw.Draw(image)
+    for joueur, x in enumerate((marge // 2, image.width - marge // 2)):
+        couleur = ("#96E2F0", "#FFD080")[joueur]
+        points = str(partie.score(joueur))
+        d.text((x, haut + 232), points, font=police(114, True), anchor="mm", fill=couleur,
+               stroke_width=5, stroke_fill="#332034")
+        d.rounded_rectangle((x-100, haut+304, x+100, haut+310), radius=3, fill=couleur)
+        nom = abreger(pseudos[joueur], police(27, True), marge - 40)
+        d.text((x, haut + 339), nom, font=police(27, True), anchor="mm", fill=IVOIRE,
+               stroke_width=3, stroke_fill="#372137")
+
+    lignes = [(camp, haut + 492)]
+    if open_actif:
+        lignes.insert(0, (1 - camp, 132))
+    for joueur, y in lignes:
+        nom = pseudos[joueur] if joueur != camp else None
+        couleur = ("#96E2F0", "#FFD080")[joueur] if nom else IVOIRE
+        titre = f"Main de {nom}" if nom is not None else "Ta main"
+        n = len(partie.mains[joueur])
+        if n == 0 and partie.coups == 9:
+            if partie.score(0) == 5:
+                resultat = "Mort subite" if "mort" in partie.options else "Égalité"
+            else:
+                gagnant = 0 if partie.score(0) > 5 else 1
+                resultat = "Victoire de " + pseudos[gagnant]
+            fonte = police(38, True)
+            d.text((image.width//2, y+96), abreger(resultat, fonte, image.width-80),
+                   font=fonte, fill=IVOIRE, anchor="mm")
+            continue
+        texte = f"{n} CARTE" if n == 1 else f"{n} CARTES"
+        d.text((30, y+18), abreger(titre, police(25, True), image.width-260),
+               font=police(25, True), fill=couleur, anchor="lm")
+        d.text((image.width-30, y+18), texte, font=police(17, True), fill=couleur, anchor="rm")
+        rangee(image, partie, joueur, y+36, LARGEUR_MAIN, nom)
+    return image
+
+
+def image_plateau(partie: Manche, pseudos: list[str], camp_main: int | None = None,
+                  plateau: Image.Image | None = None) -> BytesIO:
+    if plateau is None:
+        plateau = dessiner_plateau(partie, pseudos)
+    # Le message public ne reçoit jamais les mains, même en Open.
+    image = plateau if camp_main is None else vue_privee(plateau, partie, pseudos, camp_main)
     fichier = BytesIO()
-    image.save(fichier, "JPEG", quality=84, subsampling=1, optimize=True)
+    image.save(fichier, "JPEG", quality=81, subsampling=1, optimize=True)
     fichier.seek(0)
     return fichier
 

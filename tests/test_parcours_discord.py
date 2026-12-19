@@ -33,6 +33,7 @@ def derniere_main(clic):
 
 class Parcours(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        self.enterContext(patch("bot.parties.DUREE_POSE", 0))
         from bot.parties import _mains_ouvertes
         sessions = patch.dict(_mains_ouvertes, clear=True)
         sessions.start()
@@ -187,14 +188,15 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         base.creer_partie(100, 1, 2, partie)
         return CasesPrivees(self.message, partie, 11, partie.mains[0][0])
 
-    async def test_clic_rapide_un_seul_envoi(self):
+    async def test_clic_rapide_deux_etapes_sur_le_meme_message(self):
         cases = self.preparer_clic_solo()
         clic = interaction(11, self.message)
         with patch("bot.parties.DELAI_RETOUR", 10):
             await cases.poser(clic, 4)
         clic.response.edit_message.assert_awaited_once()
         clic.response.defer.assert_not_awaited()
-        clic.edit_original_response.assert_not_awaited()
+        clic.edit_original_response.assert_awaited_once()
+        self.assertIsNone(clic.response.edit_message.await_args.kwargs["view"])
         self.assertIsInstance(derniere_main(clic)["view"], MainPrivee)
         self.assertEqual(len(derniere_main(clic)["attachments"]), 1)
         self.message.edit.assert_not_awaited()
@@ -223,7 +225,7 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         doublon.response.defer.assert_awaited_once()
         doublon.edit_original_response.assert_not_awaited()
         clic.response.edit_message.assert_awaited_once()
-        clic.edit_original_response.assert_awaited_once()
+        self.assertEqual(clic.edit_original_response.await_count, 2)
         self.assertEqual(len(derniere_main(clic)["attachments"]), 1)
         self.assertEqual(base.lire_partie(100).coups, 2)
         self.assertEqual(base.lire_partie(100).plateau[4], cases.nom)
@@ -242,8 +244,9 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
             raise TimeoutError
 
         clic.response.edit_message.side_effect = expiration
-        with patch("bot.parties.DELAI_RETOUR", 10):
+        with patch("bot.parties.DELAI_RETOUR", 10), self.assertLogs(level="WARNING") as journal:
             await cases.poser(clic, 4)
+        self.assertIn("Affichage intermédiaire indisponible", journal.output[0])
         selection.edit_original_response.assert_awaited_once()
         fichier = derniere_main(selection)["attachments"][0]
         Image.open(fichier.fp).verify()
@@ -261,8 +264,9 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         clic = interaction(11, self.message)
         clic.response.edit_message.side_effect = discord.NotFound(
             SimpleNamespace(status=404, reason="Not Found"), "Interaction expirée")
-        with patch("bot.parties.DELAI_RETOUR", 10):
+        with patch("bot.parties.DELAI_RETOUR", 10), self.assertLogs(level="WARNING") as journal:
             await cases.poser(clic, 4)
+        self.assertIn("Affichage intermédiaire indisponible", journal.output[0])
         selection.edit_original_response.assert_not_awaited()
         self.assertEqual(base.lire_partie(100).coups, 2)
 
