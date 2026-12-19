@@ -16,12 +16,9 @@ class BotLLM:
     """
     IA pilotée par un LLM (via l'API Groq) pour Triple Triad.
 
-    Prend en compte l'état du plateau 3x3, la main de l'IA et les règles
-    optionnelles actives (Identique, Plus, Combo, etc.).
-    En cas d'erreur API ou de coup invalide, se replie sur BotRandom.
     """
 
-    def __init__(self, modele: str = "llama-3.3-70b-versatile") -> None:
+    def __init__(self, modele: str = "llama-3.3-70b-versatile"):
         """Initialise le client Groq à partir de la variable GROQ_API_KEY."""
         self.modele: str = modele
         self._fallback: BotRandom = BotRandom()
@@ -33,7 +30,7 @@ class BotLLM:
             )
         self._client: Groq = Groq(api_key=cle_api)
 
-    def _formater_plateau(self, plateau: Plateau) -> str:
+    def _formater_plateau(self, plateau: Plateau):
         """Décrit chaque case du plateau (A1 à C3) avec sa carte et ses 4 valeurs."""
         lignes_txt: list[str] = []
         for l in range(TAILLE):
@@ -49,7 +46,7 @@ class BotLLM:
                     )
         return "\n".join(lignes_txt)
 
-    def _expliquer_regles(self, options: Collection[str]) -> str:
+    def _expliquer_regles(self, options: Collection[str]) :
         """Explique au LLM les règles actives pour cette partie."""
         regles: list[str] = [
             "Règle de base : quand tu poses une carte, chaque côté (H=haut, D=droite, B=bas, G=gauche) "
@@ -75,7 +72,7 @@ class BotLLM:
         plateau: Plateau,
         main: list[Carte],
         options: Collection[str],
-    ) -> str:
+    ) :
         """Construit le prompt complet envoyé au LLM."""
         cases_libres: list[str] = [
             Plateau.nom_position(l, c) for l, c in plateau.cases_libres()
@@ -104,7 +101,7 @@ class BotLLM:
         main: list[Carte],
         index_carte: int,
         position: str,
-    ) -> bool:
+    ) :
         """Vérifie que l'index de carte et la position renvoyés par le LLM sont légaux."""
         if not (0 <= index_carte < len(main)):
             return False
@@ -162,7 +159,7 @@ class BotLLM:
         plateau: Plateau,
         main: list[Carte],
         options: Collection[str] = (),
-    ) -> tuple[int, int, int]:
+    ):
         """Variante retournant `(index_carte, ligne, colonne)`."""
         index_carte, position = self.choisir_coup(plateau, main, options)
         ligne, colonne = Plateau.convertir_position(position)
