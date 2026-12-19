@@ -5,10 +5,12 @@ import sqlite3
 import discord
 
 from bot.parties import ouvrir_partie
+from jeu.regles import resume
 
 
 class Invitation(discord.ui.View):
-    def __init__(self, serveur, auteur, adversaire):
+    def __init__(self, serveur, auteur, adversaire, options=()):
+        self.options = tuple(options)
         super().__init__(timeout=120)
         self.serveur = serveur
         self.auteur = auteur
@@ -34,7 +36,8 @@ class Invitation(discord.ui.View):
             if accepte:
                 try:
                     await ouvrir_partie(interaction.message, self.auteur.id, self.adversaire.id,
-                                        pseudos=[self.auteur.display_name, self.adversaire.display_name])
+                                        pseudos=[self.auteur.display_name, self.adversaire.display_name],
+                                        options=self.options)
                 except sqlite3.Error:
                     logging.exception("Création du duel impossible")
                     await interaction.followup.send("Création impossible. Réessaie.", ephemeral=True)
@@ -72,8 +75,9 @@ class Invitation(discord.ui.View):
 
 
 class ChoixAdversaire(discord.ui.View):
-    def __init__(self):
+    def __init__(self, options=()):
         super().__init__(timeout=180)
+        self.options = tuple(options)
         self.envoi_en_cours = False
 
     @discord.ui.select(cls=discord.ui.UserSelect, placeholder="Choisis ton adversaire")
@@ -90,11 +94,11 @@ class ChoixAdversaire(discord.ui.View):
 
         self.envoi_en_cours = True
         await interaction.response.defer()
-        invitation = Invitation(interaction.guild_id, interaction.user, adversaire)
+        invitation = Invitation(interaction.guild_id, interaction.user, adversaire, self.options)
         try:
             invitation.message = await interaction.channel.send(
                 f"{adversaire.mention}, {interaction.user.mention} te défie à Triple Triad !\n"
-                "Tu as deux minutes pour répondre.",
+                f"**{resume(self.options)}** · Tu as deux minutes pour répondre.",
                 view=invitation,
                 allowed_mentions=discord.AllowedMentions(users=[adversaire]),
             )

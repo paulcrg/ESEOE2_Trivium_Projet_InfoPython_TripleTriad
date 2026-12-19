@@ -3,20 +3,7 @@
 import random
 from time import perf_counter
 
-from jeu.plateau import DIRECTIONS
-
-
-def voisins(case):
-    ligne, colonne = divmod(case, 3)
-    resultat = []
-    for cote, (dl, dc, _, _) in enumerate(DIRECTIONS):
-        l, c = ligne + dl, colonne + dc
-        if 0 <= l < 3 and 0 <= c < 3:
-            resultat.append((3 * l + c, cote, (cote + 2) % 4))
-    return resultat
-
-
-VOISINS = [voisins(case) for case in range(9)]
+from jeu.regles import VOISINS, resoudre
 
 
 class Recherche:
@@ -28,8 +15,27 @@ class Recherche:
         self.tour = partie.tour
         self.libres = [i for i, nom in enumerate(self.plateau) if nom is None]
         self.limite = None
+        self.options = partie.options
+        self.special = "identique" in self.options or "plus" in self.options
+        if "cache" in self.options:
+            self.estimer_main()
+
+    def estimer_main(self) -> None:
+        """En partie fermée, on simule une main plausible à partir des cartes visibles."""
+        from jeu.carte import CATALOGUE_CARTES
+
+        visibles = set(self.plateau) | set(self.mains[self.tour])
+        candidates = [c for c in CATALOGUE_CARTES if c.nom not in visibles]
+        nombre = len(self.mains[1 - self.tour])
+        cartes = random.sample(candidates, nombre)
+        self.mains[1 - self.tour] = [c.nom for c in cartes]
+        self.valeurs = {nom: self.valeurs[nom] for nom in visibles if nom is not None}
+        for c in cartes:
+            self.valeurs[c.nom] = [c.haut, c.droite, c.bas, c.gauche]
 
     def captures(self, nom, case, camp):
+        if self.special:
+            return list(resoudre(self.plateau, self.camps, self.valeurs, nom, case, camp, self.options))
         attaque = self.valeurs[nom]
         prises = []
         for voisin, cote, oppose in VOISINS[case]:

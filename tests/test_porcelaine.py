@@ -67,10 +67,13 @@ class Porcelaine(unittest.IsolatedAsyncioTestCase):
         for camp in (0, 1):
             with Image.open(image_plateau(partie, noms, camp)) as image:
                 couleur = ImageColor.getrgb(PORCELAINE[camp][0])
-                # Médiane sur un aplat pour éviter les variations d’un pixel dues au JPEG.
-                for x, y, attendu in [(60, 685, couleur), (265 + camp*370, 148 + camp*312, couleur),
-                                      (195, 690, ImageColor.getrgb(IVOIRE))]:
-                    mediane = ImageStat.Stat(image.crop((x, y, x+5, y+3))).median
+                self.assertEqual(image.size, (1152, 816))
+                # Échantillonner le haut du bandeau, au-dessus du symbole de camp.
+                # La première carte en main est en (126, 660), celles du plateau en A1 et C3.
+                for x, y, attendu in [(126+7, 660+5, couleur),
+                                      (303 + camp*370 + 7, 143 + camp*312 + 5, couleur),
+                                      (310, 670, ImageColor.getrgb(IVOIRE))]:
+                    mediane = ImageStat.Stat(image.crop((x, y, x+8, y+2))).median
                     self.assertLessEqual(max(abs(a-b) for a, b in zip(mediane, attendu)), 8)
         with Image.open(image_plateau(partie, noms)) as publique:
             self.assertEqual(publique.size, (1040, 625))
