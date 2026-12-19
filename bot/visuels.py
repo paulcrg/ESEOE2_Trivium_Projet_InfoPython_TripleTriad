@@ -18,7 +18,6 @@ ENCRE = "#302835"
 VIDE = "#60475C"
 TUILE = (300, 250)
 LARGEUR_MAIN = 216
-MARGE = 16
 ESPACE = 12
 
 # Bandeau, texte du bandeau, valeurs et contour.
@@ -36,7 +35,7 @@ def police(taille, gras=False):
 
 
 @lru_cache(maxsize=128)
-def illustration(nom):
+def illustration(nom, taille=(204, 84)):
     chemin = ASSETS / "plats" / (cle_nom(nom).replace(" ", "-") + ".svg")
     if not chemin.is_file():
         return None  # Une carte personnalisée reste lisible par son nom et ses valeurs.
@@ -45,7 +44,7 @@ def illustration(nom):
     with Image.open(BytesIO(octets)) as source:
         dessin = source.convert("RGBA")
     dessin = dessin.crop(dessin.getchannel("A").getbbox())
-    dessin.thumbnail((204, 84), Image.Resampling.LANCZOS)
+    dessin.thumbnail(taille, Image.Resampling.LANCZOS)
     return dessin
 
 
@@ -109,17 +108,6 @@ def png(image):
     image.save(fichier, "PNG")
     fichier.seek(0)
     return fichier
-
-
-def image_grille(plateau, valeurs, camps, pseudos):
-    w, h = TUILE
-    image = Image.new("RGB", (3*w+2*(MARGE+ESPACE), 3*h+2*(MARGE+ESPACE)), FOND)
-    for i, nom in enumerate(plateau):
-        ligne, colonne = divmod(i, 3)
-        camp = camps[i]
-        dessiner_carte(image, MARGE+colonne*(w+ESPACE), MARGE+ligne*(h+ESPACE),
-                       nom, valeurs.get(nom), camp, pseudos[camp] if camp is not None else "", CASES[i])
-    return png(image)
 
 
 @lru_cache(maxsize=1)
@@ -209,17 +197,26 @@ def progression(dessin: ImageDraw.ImageDraw, partie) -> None:
     dessin.text((30, 113), f"{mode}   ·   {visibilite}", font=police(21, True), fill=IVOIRE, anchor="lm")
 
 
-def dessiner_plateau(partie, pseudos):
+def dessiner_plateau(partie, pseudos, exercice=None):
     """La grille commune ne contient jamais de carte en main."""
     image = fond_partie().crop((0, 0, 1040, 625))
     dessin = ImageDraw.Draw(image)
     tour = min(partie.coups + 1, 9)
     statut = "FIN" if partie.coups == 9 else "TOUR"
-    dessin.text((1008, 28), statut, font=police(15, True), fill="#F4D4E1", anchor="rm")
-    dessin.text((1008, 59), f"{tour:02} / 09", font=police(27, True), fill=IVOIRE, anchor="rm")
-    progression(dessin, partie)
+    if exercice:
+        dessin.text((1008, 48), f"DÉFI   {exercice}", font=police(25, True), fill=IVOIRE, anchor="rm")
+        dessin.text((30, 112), "Entraînement   ·   " + ("Plus" if "plus" in partie.options else "Classique"),
+                    font=police(21, True), fill=IVOIRE, anchor="lm")
+    else:
+        dessin.text((1008, 28), statut, font=police(15, True), fill="#F4D4E1", anchor="rm")
+        dessin.text((1008, 59), f"{tour:02} / 09", font=police(27, True), fill=IVOIRE, anchor="rm")
+        progression(dessin, partie)
     for camp, x in enumerate((8, 812)):
-        image.paste(etiquette_score(camp, partie.score(camp), pseudos[camp]), (x, 300))
+        points = partie.camps.count(camp) if exercice else partie.score(camp)
+        image.paste(etiquette_score(camp, points, pseudos[camp]), (x, 300))
+        libelle = "SUR LA GRILLE" if exercice else ("SCORE FINAL" if partie.coups == 9 else "SCORE")
+        dessin.text((x+110, 269), libelle,
+                    font=police(17, True), fill=IVOIRE, anchor="mm", stroke_width=2, stroke_fill=FOND)
 
     for case, nom in enumerate(partie.plateau):
         ligne, colonne = divmod(case, 3)
@@ -264,7 +261,8 @@ def rangee(image: Image.Image, partie: Manche, camp: int, y: int, largeur: int,
         placer_carte(image, x, y, largeur, nom, partie.valeurs[nom], camp, etiquette)
 
 
-def vue_privee(plateau: Image.Image, partie: Manche, pseudos: list[str], camp: int) -> Image.Image:
+def vue_privee(plateau: Image.Image, partie: Manche, pseudos: list[str], camp: int,
+               exercice=False) -> Image.Image:
     open_actif = "open" in partie.options
     image = fond_prive(open_actif).copy()
     haut = 324 if open_actif else 132
@@ -276,7 +274,10 @@ def vue_privee(plateau: Image.Image, partie: Manche, pseudos: list[str], camp: i
     d = ImageDraw.Draw(image)
     for joueur, x in enumerate((marge // 2, image.width - marge // 2)):
         couleur = ("#96E2F0", "#FFD080")[joueur]
-        points = str(partie.score(joueur))
+        points = str(partie.camps.count(joueur) if exercice else partie.score(joueur))
+        libelle = "SUR LA GRILLE" if exercice else ("SCORE FINAL" if partie.coups == 9 else "SCORE")
+        d.text((x, haut + 126), libelle, font=police(19, True), fill=IVOIRE, anchor="mm",
+               stroke_width=2, stroke_fill=FOND)
         d.text((x, haut + 232), points, font=police(114, True), anchor="mm", fill=couleur,
                stroke_width=5, stroke_fill="#332034")
         d.rounded_rectangle((x-100, haut+304, x+100, haut+310), radius=3, fill=couleur)
@@ -311,11 +312,11 @@ def vue_privee(plateau: Image.Image, partie: Manche, pseudos: list[str], camp: i
 
 
 def image_plateau(partie: Manche, pseudos: list[str], camp_main: int | None = None,
-                  plateau: Image.Image | None = None) -> BytesIO:
+                  plateau: Image.Image | None = None, *, exercice=None) -> BytesIO:
     if plateau is None:
-        plateau = dessiner_plateau(partie, pseudos)
+        plateau = dessiner_plateau(partie, pseudos, exercice)
     # Le message public ne reçoit jamais les mains, même en Open.
-    image = plateau if camp_main is None else vue_privee(plateau, partie, pseudos, camp_main)
+    image = plateau if camp_main is None else vue_privee(plateau, partie, pseudos, camp_main, bool(exercice))
     fichier = BytesIO()
     image.save(fichier, "JPEG", quality=81, subsampling=1, optimize=True)
     fichier.seek(0)
@@ -324,9 +325,22 @@ def image_plateau(partie: Manche, pseudos: list[str], camp_main: int | None = No
 
 @lru_cache(maxsize=64)
 def fiche_png(nom, valeurs, niveau):
-    w, h = TUILE
-    image = Image.new("RGB", (w+2*MARGE, h+2*MARGE), FOND)
-    dessiner_carte(image, MARGE, MARGE, nom, valeurs, None, f"Niveau {niveau}")
+    image = Image.new("RGB", (720, 526), FOND)
+    d = ImageDraw.Draw(image)
+    d.rounded_rectangle((14, 14, 705, 511), 26, fill=IVOIRE, outline="#C690AE", width=4)
+    d.polygon([(18, 45), (222, 45), (200, 96), (18, 96)], fill=FOND)
+    d.text((43, 69), f"NIVEAU  {niveau}", font=police(24, True), fill=IVOIRE, anchor="lm")
+    d.text((663, 69), "T R I V I U M", font=police(19, True), fill=FOND, anchor="rm")
+    plat = illustration(nom, (418, 208))
+    if plat is not None:
+        image.paste(plat, (360-plat.width//2, 222-plat.height//2), plat)
+    for valeur, (x, y) in zip(valeurs, ((360, 77), (634, 224), (360, 370), (86, 224))):
+        d.text((x, y), Carte.formaterValeur(valeur), font=police(74, True), fill=FOND, anchor="mm")
+    d.line((54, 426, 666, 426), fill="#D6B2C7", width=2)
+    fonte = police(35, True)
+    if fonte.getlength(nom) > 610:
+        fonte = police(30, True)
+    d.text((360, 464), abreger(nom, fonte, 610), font=fonte, fill=ENCRE, anchor="mm")
     return png(image).getvalue()
 
 

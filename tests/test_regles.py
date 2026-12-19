@@ -1,9 +1,6 @@
-import json
-import sqlite3
-import tempfile
+from pymongo.errors import OperationFailure
+import mongomock
 import unittest
-from contextlib import closing
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -116,8 +113,7 @@ class Regles(unittest.TestCase):
 
 class ParcoursRegles(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        dossier = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.object(db, "BASE", Path(dossier) / "test.sqlite3"))
+        self.enterContext(patch.object(db, "collection", return_value=mongomock.MongoClient().trivium.parties))
         self.enterContext(patch.dict("bot.parties._mains_ouvertes", clear=True))
         db.initialiser_parties()
         self.msg = SimpleNamespace(id=21, channel=SimpleNamespace(id=4, send=AsyncMock()),
@@ -133,21 +129,23 @@ class ParcoursRegles(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(apres.score(0), 4)
         with self.assertRaises(ValueError):
             db.jouer_tour(21, 6, 11, "Choucroute", 3)
-        with closing(sqlite3.connect(db.BASE)) as con:
-            coups = con.execute("SELECT prises,score,detail FROM journal_coups ORDER BY tour").fetchall()
-        self.assertEqual([c[:2] for c in coups], [("A1, B2, C1", "6–4"), ("B2, A1", "4–6")])
-        self.assertEqual(json.loads(coups[0][2])["camp"], 0)
+        coups = db.collection().find_one({"_id": 21})["journal"]
+        self.assertEqual([(c["prises"], c["scores"]) for c in coups],
+                         [(["A1", "B2", "C1"], [6, 4]), (["B2", "A1"], [4, 6])])
+        self.assertEqual(coups[0]["camp"], 0)
         self.assertNotIn("Paul", str(coups))
 
     async def test_rollback_si_journal_en_echec(self):
         db.creer_partie(21, 3, 4, exemple())
-        with closing(sqlite3.connect(db.BASE)) as con:
-            con.execute("""CREATE TRIGGER refus BEFORE INSERT ON journal_coups WHEN NEW.tour=8
-                         BEGIN SELECT RAISE(ABORT, 'erreur'); END""")
-            with self.assertRaises(sqlite3.IntegrityError):
-                db.jouer_tour(21, 6, 11, "Choucroute", 3)
-            self.assertEqual(db.lire_partie(21).coups, 6)
-            self.assertEqual(con.execute("SELECT COUNT(*) FROM journal_coups").fetchone()[0], 0)
+        etapes = []
+        with patch.object(db.collection(), "update_one", side_effect=OperationFailure("refus")) as ecrire:
+            with self.assertRaises(OperationFailure):
+                db.jouer_tour(21, 6, 11, "Choucroute", 3, etapes)
+        self.assertIn("etat", ecrire.call_args.args[1]["$set"])
+        self.assertEqual(len(ecrire.call_args.args[1]["$push"]["journal"]["$each"]), 2)
+        self.assertEqual(etapes, [])
+        self.assertEqual(db.lire_partie(21).coups, 6)
+        self.assertEqual(db.collection().find_one({"_id": 21})["journal"], [])
 
     async def test_affichage_deux_temps(self):
         p = exemple()
@@ -187,7 +185,7 @@ class ParcoursRegles(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Règles de la partie", reponse.args[0])
         boutons = {b.label for b in reponse.kwargs["view"].children}
         self.assertEqual(boutons, {"Classique", "Open", "Identique", "Plus", "Mort subite",
-                                   "Défier un joueur", "Affronter l’IA"})
+                                   "Défier un joueur", "Affronter l’IA", "Menu"})
 
     async def test_menu_et_commandes(self):
         noms = {c.name for c in Commandes().get_app_commands()}

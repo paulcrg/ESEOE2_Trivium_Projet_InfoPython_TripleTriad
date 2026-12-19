@@ -1,9 +1,10 @@
 import asyncio
 import logging
-import sqlite3
+from pymongo.errors import PyMongoError
 
 import discord
 
+from bot.navigation import ajouter_menu, retour_regles
 from bot.parties import ouvrir_partie
 from jeu.regles import resume
 
@@ -38,7 +39,7 @@ class Invitation(discord.ui.View):
                     await ouvrir_partie(interaction.message, self.auteur.id, self.adversaire.id,
                                         pseudos=[self.auteur.display_name, self.adversaire.display_name],
                                         options=self.options)
-                except sqlite3.Error:
+                except PyMongoError:
                     logging.exception("Création du duel impossible")
                     await interaction.followup.send("Création impossible. Réessaie.", ephemeral=True)
                     return
@@ -79,17 +80,18 @@ class ChoixAdversaire(discord.ui.View):
         super().__init__(timeout=180)
         self.options = tuple(options)
         self.envoi_en_cours = False
+        retour_regles(self)
 
     @discord.ui.select(cls=discord.ui.UserSelect, placeholder="Choisis ton adversaire")
     async def selectionner(self, interaction, selection):
         adversaire = selection.values[0]
         if adversaire.id == interaction.user.id or adversaire.bot:
-            await interaction.response.send_message(
-                "Choisis un autre joueur du serveur, avec un compte humain.", ephemeral=True,
+            await interaction.response.edit_message(
+                content="Choisis un autre joueur du serveur, avec un compte humain.", view=self,
             )
             return
         if self.envoi_en_cours:
-            await interaction.response.send_message("Défi déjà demandé.", ephemeral=True)
+            await interaction.response.defer()
             return
 
         self.envoi_en_cours = True
@@ -105,13 +107,13 @@ class ChoixAdversaire(discord.ui.View):
         except discord.HTTPException:
             self.envoi_en_cours = False
             invitation.stop()
-            await interaction.followup.send(
-                "Impossible de publier le défi dans ce salon. "
+            await interaction.edit_original_response(
+                content="Impossible de publier le défi dans ce salon. "
                 "Vérifie que le bot peut y envoyer des messages, puis réessaie.",
-                ephemeral=True,
+                view=self,
             )
             return
         self.stop()
         await interaction.edit_original_response(
-            content=f"Invitation publiée pour {adversaire.mention}.", view=None,
+            content=f"Invitation publiée pour {adversaire.mention}.", view=ajouter_menu(discord.ui.View()),
         )

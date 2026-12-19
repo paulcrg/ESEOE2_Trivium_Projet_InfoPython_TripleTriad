@@ -3,7 +3,7 @@ import unittest
 from xml.etree import ElementTree
 
 from bot.catalogue import PAR_NOM, suggestions, trouver_carte
-from bot.entrainement import plateau_tutoriel
+from bot.entrainement import plateau_tutoriel, position_defi, essayer
 from bot.manche import Manche
 from bot.visuels import ASSETS, illustration
 from jeu.noms import ANCIENS_NOMS, cle_nom
@@ -93,12 +93,16 @@ class Porcelaine(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(commun.tobytes(), avant)
 
     def test_changement_de_camp_visible_en_entrainement(self):
-        from PIL import Image
-        from bot.visuels import ESPACE, MARGE, PORCELAINE, TUILE
+        from PIL import Image, ImageStat
+        from bot.visuels import PORCELAINE
         from PIL.ImageColor import getrgb
-        x = MARGE + TUILE[0] + ESPACE + 30
-        y = MARGE + TUILE[1] + ESPACE + 8
-        for capture, camp in ((False, 1), (True, 0)):
-            _, fichier = plateau_tutoriel("Éloïse", "Croissant", "B1", capture)
+        p = position_defi(0)
+        for camp in (1, 0):
+            if camp == 0:
+                essayer(p, "Croissant", "B1")
+            _, fichier = plateau_tutoriel("Éloïse", p, 0)
             with Image.open(fichier.fp) as rendu:
-                self.assertEqual(rendu.getpixel((x, y)), getrgb(PORCELAINE[camp][0]))
+                self.assertEqual(rendu.size, (1152, 816))
+                couleur = ImageStat.Stat(rendu.crop((518, 303, 524, 307))).median
+                attendu = getrgb(PORCELAINE[camp][0])
+                self.assertLess(max(abs(a-b) for a,b in zip(couleur, attendu)), 40)

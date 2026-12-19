@@ -1,8 +1,7 @@
 import asyncio
-import tempfile
+import mongomock
 from datetime import datetime, timedelta, timezone
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -12,7 +11,7 @@ from bot import preparations as base
 from bot.catalogue import PAR_NOM, fiche
 from bot.commandes import Commandes
 from bot.duels import Invitation
-from bot.entrainement import resultat
+from bot.entrainement import essayer, position_defi
 from bot.interface import MenuAccueil, afficher_preparation
 from bot.manche import Manche
 from bot.parties import Attente, CasesPrivees, Fin, MainPrivee, Plateau, presentation
@@ -38,13 +37,7 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         sessions = patch.dict(_mains_ouvertes, clear=True)
         sessions.start()
         self.addCleanup(sessions.stop)
-        temporaire = tempfile.TemporaryDirectory()
-        self.addCleanup(temporaire.cleanup)
-        chemin = Path(temporaire.name) / "trivium.sqlite3"
-        config = patch.object(base, "BASE", chemin)
-        config.start()
-        self.addCleanup(config.stop)
-        base.initialiser()
+        self.enterContext(patch.object(base, "collection", return_value=mongomock.MongoClient().trivium.parties))
         base.initialiser_parties()
         self.message = SimpleNamespace(id=100, guild=SimpleNamespace(id=1),
             channel=SimpleNamespace(id=2, guild=SimpleNamespace(id=1), send=AsyncMock()), edit=AsyncMock())
@@ -62,9 +55,10 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
             it = interaction(joueur, self.message)
             await Plateau().main.callback(it)
             if joueur == 99:
-                reponse = it.response.send_message.await_args
-                self.assertTrue(reponse.kwargs["ephemeral"])
-                self.assertNotIn(partie.mains[0][0], reponse.args[0])
+                it.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+                reponse = it.edit_original_response.await_args
+                self.assertNotIn(partie.mains[0][0], reponse.kwargs["content"])
+                self.assertNotIn("attachments", reponse.kwargs)
             else:
                 it.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
                 reponse = it.edit_original_response.await_args
@@ -275,7 +269,7 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         with patch("bot.parties.SEUIL_LENT", 0), self.assertLogs(level="WARNING") as journal:
             await cases.poser(interaction(11, self.message), 4)
         texte = " ".join(journal.output)
-        self.assertIn("jeu et SQLite", texte)
+        self.assertIn("jeu et MongoDB", texte)
         self.assertNotIn("Paul", texte)
         self.assertNotIn(cases.nom, texte)
 
@@ -383,8 +377,8 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
             embed, png = fiche(carte)
             self.assertEqual(embed.title, carte.nom)
             Image.open(png.fp).verify()
-        self.assertTrue(resultat("Croissant", "B1")[0])
-        self.assertFalse(resultat("Croissant", "A1")[0])
+        self.assertTrue(essayer(position_defi(0), "Croissant", "B1")[0])
+        self.assertFalse(essayer(position_defi(0), "Croissant", "A1")[0])
         self.assertTrue(all(v.is_persistent() for v in (Plateau(), Fin(), MenuAccueil())))
         self.assertIn("cartes", [c.name for c in Commandes().get_app_commands()])
 

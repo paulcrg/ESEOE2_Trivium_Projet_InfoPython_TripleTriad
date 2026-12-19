@@ -1,7 +1,6 @@
-import tempfile
+import mongomock
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
@@ -11,8 +10,7 @@ from bot.manche import Manche
 
 class TestSauvegarde(unittest.TestCase):
     def setUp(self):
-        dossier = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.object(base, "BASE", Path(dossier) / "test.sqlite3"))
+        self.enterContext(patch.object(base, "collection", return_value=mongomock.MongoClient().trivium.parties))
         base.initialiser_parties()
         self.partie = Manche.nouvelle(11, 0, "Expert")
         base.creer_partie(100, 1, 2, self.partie)
