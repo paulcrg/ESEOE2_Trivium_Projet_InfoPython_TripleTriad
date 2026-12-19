@@ -23,12 +23,27 @@ py -3.12 -m venv .venv
 ```
 
 Si le projet a déjà un environnement virtuel et un fichier `.env`, on peut les garder.
-Sinon, créer un fichier `.env` à côté de `main.py` et compléter ces deux lignes.
+Sinon, créer un fichier `.env` à côté de `main.py` et compléter les deux premières lignes.
 
 ```dotenv
 DISCORD_TOKEN=
 DISCORD_GUILD_ID=
+MONGODB_URI=mongodb://127.0.0.1:27017
+MONGODB_DB=trivium
 ```
+
+Il faut un serveur MongoDB accessible. Les deux valeurs MongoDB ci-dessus sont
+les valeurs par défaut. Si MongoDB tourne déjà en local, garde ton fichier actuel.
+Avec Docker Desktop, tu peux aussi lancer le service fourni dans ce dossier.
+
+```powershell
+docker compose up -d --wait mongo
+```
+
+Le service de développement écoute uniquement sur 127.0.0.1, sans authentification.
+Réserve-le à un poste personnel de confiance. Les données restent dans un volume
+Docker. Pour un serveur distant, configure une URI privée et les droits sur la
+base dans ton environnement. Ne publie jamais le fichier `.env`.
 
 Le jeton reste sur la machine. L’identifiant est celui du serveur Discord où le bot
 est invité. Pour lancer le bot, exécuter
@@ -38,10 +53,22 @@ est invité. Pour lancer le bot, exécuter
 ```
 
 Ouvrir `/menu` sur Discord. La commande `/jouer` permet de démarrer directement
-une partie. Les sauvegardes sont dans `trivium.sqlite3` et se retrouvent avec
+une partie. Les sauvegardes sont dans MongoDB et se retrouvent avec
 `/reprendre`. Utiliser `/help` ou `/aide` pour voir les commandes. Les commandes
 `/ping`, `/regles`, `/plateau` et `/cartes` permettent de tester la connexion,
 lire les règles, essayer une capture et consulter le catalogue.
+
+Le menu est privé. Les boutons modifient le même message, y compris le retour
+au menu depuis le catalogue, les règles et l’entraînement. Une nouvelle commande
+slash ouvre une autre réponse. En duel, l’invitation devient le plateau public
+et les mains restent privées. Une revanche publique a son propre plateau.
+
+Dans `/plateau`, essaie une prise simple, une double prise puis un combo Plus.
+Chaque défi propose un indice et permet de rejouer dans le même message.
+Dans `/cartes`, une grande fiche apparaît directement. Les cinq boutons de
+niveau ouvrent la dernière fiche consultée dans chaque niveau, ou le premier plat
+si tu le découvres. La liste donne un accès direct aux plats et les flèches
+permettent de les parcourir en boucle. Quitter le catalogue réinitialise ce suivi.
 
 ## Jouer une partie
 
@@ -55,7 +82,11 @@ lire les règles, essayer une capture et consulter le catalogue.
 3. Choisir une difficulté ou défier un membre. En duel, la personne invitée voit les
    règles avant d’accepter. Chaque joueur ouvre ensuite **Ma main** sur le plateau.
 4. Cliquer sur un plat puis sur une case libre. Le cadre clair indique la pose,
-   les cadres verts montrent les captures. Les scores restent sur les côtés.
+   les cadres verts montrent les captures. La manche commence
+   à 5–5. Chaque carte contrôlée vaut un point, en main comme sur la grille.
+   Une pose sans prise ne change rien au score. Chaque capture transfère un
+   point au joueur qui la réalise. Les défis isolés comptent uniquement les
+   cartes sur la grille.
    En solo, le résultat de ta pose reste visible 1,8 seconde avant la réponse
    du bot dans le même message. En duel, aucune pause n’est imposée.
 5. Pour reprendre après une déconnexion, utiliser `/reprendre`. Les sauvegardes
@@ -69,7 +100,7 @@ sélection rappelle les quatre valeurs du plat choisi.
 
 ## Consulter les coups sur l’ordinateur du bot
 
-Le journal est local. Aucune commande Discord ne l’affiche. Depuis la racine
+Le journal est interne au bot. Aucune commande Discord ne l’affiche. Depuis la racine
 du projet avec l’environnement virtuel actif, exécuter par exemple
 
 ```powershell
@@ -80,11 +111,13 @@ py journal.py 123456789
 
 La première commande affiche la dernière partie jouée. La seconde fournit les
 identifiants récents. Remplacer 123456789 par l’identifiant voulu pour la troisième.
-La table `journal_coups` de `trivium.sqlite3` conserve une ligne par pose validée
-avec l’heure UTC, le camp, les règles, les valeurs comparées, les prises et le score.
-La sauvegarde et les coups sont écrits ensemble. Les anciennes poses ne sont pas
-reconstituées. Garder la base en local, car les sauvegardes contiennent les mains,
-les pseudos et les identifiants Discord.
+La collection `parties` contient un document par partie. Le champ `journal`
+conserve les poses validées dans l’ordre avec l’heure UTC, le camp, les valeurs
+comparées, les prises et le total avec les mains. Les règles sont dans `etat.options`.
+Une même écriture met à jour la sauvegarde et le journal si la révision lue
+est toujours la bonne. Les lectures du plateau excluent le journal.
+Les documents contiennent des mains, des pseudos et des identifiants Discord.
+Le journal ne doit pas être publié.
 
 ## Répartition du travail
 
@@ -142,13 +175,15 @@ Le fichier `ia/llm.py` reste indépendant des quatre niveaux locaux.
 
 ## Vérifier le projet
 
-Ces deux commandes fonctionnent hors ligne, sans jeton Discord.
+Installe les dépendances de test. Ensuite les tests et la mesure fonctionnent
+hors ligne, sans jeton Discord ni serveur MongoDB.
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m unittest discover
 .\.venv\Scripts\python.exe -m tests.mesure_ia
 ```
 
-Les tests utilisent des interactions Discord simulées et des bases temporaires.
+Les tests utilisent des interactions Discord simulées et des collections en mémoire via mongomock.
 La deuxième commande compare les quatre niveaux sur les mêmes 32 positions par
 tour. Elle mesure uniquement la décision de l’IA, sans le réseau ni le rendu.

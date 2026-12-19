@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import discord
+from pymongo.errors import PyMongoError
 from discord.ext import commands
 from dotenv import load_dotenv
 
@@ -11,7 +12,7 @@ from bot.commandes import Commandes
 from bot.visuels import precharger_visuels
 from bot.interface import MenuAccueil
 from bot.parties import Plateau, Fin
-from bot.preparations import initialiser, initialiser_parties
+from bot.preparations import initialiser_parties
 
 
 class TriviumBot(commands.Bot):
@@ -20,8 +21,10 @@ class TriviumBot(commands.Bot):
         self.serveur = discord.Object(id=serveur_id)
 
     async def setup_hook(self):
-        initialiser()
-        initialiser_parties()
+        try:
+            await asyncio.to_thread(initialiser_parties)
+        except PyMongoError:
+            raise RuntimeError("MongoDB indisponible. Vérifie le service, MONGODB_URI et MONGODB_DB.") from None
         await self.add_cog(Commandes())
         self.add_view(MenuAccueil())
         self.add_view(Plateau())
@@ -44,7 +47,7 @@ class TriviumBot(commands.Bot):
 
 
 if __name__ == "__main__":
-    print(f"Trivium | Classique + Open | {Path(__file__).resolve()}")
+    print(f"Trivium | Cassis + MongoDB | {Path(__file__).resolve()}")
     load_dotenv(Path(__file__).with_name(".env"))
     token = os.getenv("DISCORD_TOKEN")
     serveur_id = os.getenv("DISCORD_GUILD_ID", "")

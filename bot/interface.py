@@ -1,13 +1,15 @@
+import asyncio
 import logging
-import sqlite3
+from pymongo.errors import PyMongoError
 
 import discord
 
+from bot.navigation import VueJeu, ajouter_menu, attendre, ouvrir, retour_regles
 from bot.duels import ChoixAdversaire
 from bot.entrainement import ouvrir_entrainement
-from bot.preparations import lire_partie, parties_joueur, retrouver
+from bot.preparations import lire_partie, parties_joueur
 from bot.parties import Reprises, retourner, creer_solo, ouvrir_main, verrou
-from bot.catalogue import Catalogue
+from bot.catalogue import ouvrir_catalogue
 from bot.visuels import CASSIS
 from jeu.regles import resume
 
@@ -20,8 +22,10 @@ REGLES = (
     "Le **A** vaut **10**. Si ta carte touche une carte adverse par un côté, "
     "compare les deux valeurs en contact. Si la tienne est strictement supérieure, "
     "tu captures cette carte. Une égalité ne change rien.\n\n"
-    "Après neuf poses, compte les cartes de chaque camp, y compris la carte encore "
-    "en main. Le meilleur score gagne. À 5–5, il y a égalité.\n\n"
+    "**Score initial · 5–5**. Chaque carte que tu contrôles vaut un point, "
+    "en main comme sur la grille. Une pose seule ne change rien au score. "
+    "Une capture te donne un point et en retire un à l’adversaire. "
+    "La dernière carte en main compte aussi. À 5–5 après neuf poses, il y a égalité.\n\n"
     "**Chaque côté est testé**. Une pose peut prendre de 0 à 4 cartes, sans diagonale. "
     "Une carte peut être reprise dès le coup suivant.\n"
     "**Open** révèle les cartes restantes aux deux joueurs.\n"
@@ -44,33 +48,29 @@ def creer_embed_accueil():
 
 
 async def afficher_preparation(interaction):
-    lignes = parties_joueur(interaction.guild_id, interaction.user.id)
-    actives = [ligne for ligne in lignes if ligne[4] < 9]
-    if len(actives) == 1 or len(lignes) == 1:
-        salon, message, *_ = (actives or lignes)[0]
-        await retourner(interaction, salon, message)
-        return
-    if lignes:
-        await interaction.response.send_message("Tes parties sur ce serveur", view=Reprises(lignes), ephemeral=True)
-        return
-    preparation = retrouver(interaction.guild_id, interaction.user.id)
-    if preparation is None:
-        texte = "Tu n’as encore aucune préparation sur ce serveur. Commence avec /jouer."
-    else:
-        adversaire, ia = preparation
-        mode = f"Duel avec <@{adversaire}>" if adversaire is not None else f"IA · {ia}"
-        texte = (
-            f"**Ta dernière préparation**\n{mode}\n"
-            "Cette préparation date de l’ancienne version. Lance une partie avec /jouer."
-        )
-    await interaction.response.send_message(texte, ephemeral=True)
+    await attendre(interaction)
+    try:
+        lignes = await asyncio.to_thread(parties_joueur, interaction.guild_id, interaction.user.id)
+        actives = [ligne for ligne in lignes if ligne[4] < 9]
+        if len(actives) == 1 or len(lignes) == 1:
+            salon, message, *_ = (actives or lignes)[0]
+            await retourner(interaction, salon, message, acquitte=True)
+            return
+        if lignes:
+            texte, vue = "Tes parties sur ce serveur", Reprises(lignes)
+        else:
+            texte, vue = "Aucune partie sur ce serveur. Choisis tes règles pour commencer.", ChoixMode()
+    except PyMongoError:
+        texte, vue = "Sauvegardes indisponibles. Vérifie MongoDB puis réessaie.", MenuAccueil()
+    await interaction.edit_original_response(content=texte, embed=None, attachments=[], view=vue)
 
 
-class ChoixIA(discord.ui.View):
+class ChoixIA(VueJeu):
     def __init__(self, options=()):
         self.options = tuple(options)
         super().__init__(timeout=180)
         self.lancement = False
+        retour_regles(self)
 
     @discord.ui.select(
         placeholder="Choisis la difficulté",
@@ -104,18 +104,19 @@ class ChoixIA(discord.ui.View):
         else:
             await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            message = creer_solo(interaction, niveau, options=self.options)
-        except (discord.HTTPException, sqlite3.Error):
+            message = await creer_solo(interaction, niveau, options=self.options)
+            partie = await asyncio.to_thread(lire_partie, message.id)
+        except (discord.HTTPException, PyMongoError):
             self.lancement = False
             logging.exception("Impossible d’ouvrir le plateau IA")
             await interaction.edit_original_response(content="Échec du lancement. Choisis à nouveau une difficulté.", view=self)
             return
         async with verrou(message.id):
-            await ouvrir_main(interaction, message, lire_partie(message.id))
+            await ouvrir_main(interaction, message, partie)
         self.stop()
 
 
-class ChoixMode(discord.ui.View):
+class ChoixMode(VueJeu):
     """Le joueur choisit ses règles avant de sélectionner un adversaire."""
 
     def __init__(self, options: tuple[str, ...] = ("cache",)):
@@ -142,13 +143,16 @@ class ChoixMode(discord.ui.View):
 
             bouton.callback = modifier
             self.add_item(bouton)
+        ajouter_menu(self, 2)
 
     def texte(self) -> str:
         return (
-            f"**Règles de la partie** · {resume(self.options)}\n"
-            "Classique garde les mains cachées. Open montre la main adverse.\n"
-            "Identique et Plus activent les combos. Mort subite départage les 5–5.\n"
-            "Les options actives sont en vert. Choisis ensuite ton adversaire."
+            f"**Règles de la partie**  ·  {resume(self.options)}\n"
+            "**Mains** · Classique les cache. Open les révèle.\n"
+            "**Captures** · Identique exige deux égalités. Plus exige deux sommes égales.\n"
+            "**À 5–5** · " + ("Nouvelle manche avec les cartes contrôlées." if "mort" in self.options
+                             else "Match nul. Active Mort subite pour rejouer.") +
+            "\nLes choix actifs sont en vert. Choisis ensuite ton adversaire."
         )
 
     @discord.ui.button(label="Défier un joueur", style=discord.ButtonStyle.primary, row=2)
@@ -162,7 +166,7 @@ class ChoixMode(discord.ui.View):
                                                 view=ChoixIA(self.options))
 
 
-class MenuAccueil(discord.ui.View):
+class MenuAccueil(VueJeu):
     # Des identifiants stables permettent aux menus publics de survivre au redémarrage.
     def __init__(self):
         super().__init__(timeout=None)
@@ -170,14 +174,11 @@ class MenuAccueil(discord.ui.View):
     @discord.ui.button(label="Jouer", style=discord.ButtonStyle.success, custom_id="trivium:jouer")
     async def jouer(self, interaction, bouton):
         choix = ChoixMode()
-        if interaction.message.flags.ephemeral:
-            await interaction.response.edit_message(content=choix.texte(), embed=None, view=choix)
-        else:
-            await interaction.response.send_message(choix.texte(), view=choix, ephemeral=True)
+        await ouvrir(interaction, choix.texte(), vue=choix)
 
     @discord.ui.button(label="Règles du jeu", style=discord.ButtonStyle.secondary, custom_id="trivium:regles")
     async def regles(self, interaction, bouton):
-        await interaction.response.send_message(REGLES, ephemeral=True)
+        await ouvrir(interaction, REGLES, vue=ajouter_menu(discord.ui.View()))
 
     @discord.ui.button(label="Entraînement", style=discord.ButtonStyle.primary, custom_id="trivium:plateau")
     async def plateau(self, interaction, bouton):
@@ -189,4 +190,4 @@ class MenuAccueil(discord.ui.View):
 
     @discord.ui.button(label="Cartes", style=discord.ButtonStyle.secondary, custom_id="trivium:catalogue")
     async def cartes(self, interaction, bouton):
-        await interaction.response.send_message("Choisis un niveau puis un plat.", view=Catalogue(), ephemeral=True)
+        await ouvrir_catalogue(interaction)

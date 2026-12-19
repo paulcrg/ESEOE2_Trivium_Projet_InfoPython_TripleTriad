@@ -22,7 +22,7 @@ def positions():
 
 if __name__ == "__main__":
     exemples = positions()
-    print("Durée médiane du calcul en ms, hors Discord, images et SQLite")
+    print("Durée médiane du calcul en ms, hors Discord, images et MongoDB")
     print("Niveau            Tour 2    Tour 4    Tour 6    Tour 8")
     for niveau in ("Facile", "Intermédiaire", "Minimax", "Expert"):
         print(f"{niveau:15}", end="")

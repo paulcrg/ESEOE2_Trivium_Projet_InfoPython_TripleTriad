@@ -6,6 +6,7 @@ from weakref import WeakValueDictionary
 import discord
 
 from bot import preparations as base
+from bot.navigation import VueJeu, ajouter_menu, attendre, prive
 from bot.catalogue import valeurs_chiffrees
 from bot.manche import CASES, NOM_BOT, Manche
 from jeu.regles import resume
@@ -45,7 +46,7 @@ def lien(serveur, salon, message):
 def bouton_lien(url):
     vue = discord.ui.View()
     vue.add_item(discord.ui.Button(label="Revenir au plateau", url=url))
-    return vue
+    return ajouter_menu(vue)
 
 
 def noms_plateau(partie, serveur=None):
@@ -81,7 +82,7 @@ def presentation(partie, serveur=None, image=None):
     if image is None:
         image = image_plateau(partie, pseudos)
     fichier = discord.File(image, filename="plateau.jpg",
-                           description=resume or "Grille vide de trois lignes et trois colonnes.")
+                           description=f"{scores[0]} – {scores[1]}. " + (resume or "Grille vide de trois lignes et trois colonnes."))
     return dict(content=None, embed=embed, attachments=[fichier], view=vue,
                 allowed_mentions=discord.AllowedMentions.none())
 
@@ -105,7 +106,7 @@ async def retrouver_pseudos(message, partie):
 
     def enregistrer(etat):
         etat.pseudos = noms
-    return base.modifier_partie(message.id, enregistrer)
+    return await asyncio.to_thread(base.modifier_partie, message.id, enregistrer)
 
 
 async def rendu_public(message, partie, plateau=None):
@@ -114,10 +115,10 @@ async def rendu_public(message, partie, plateau=None):
 
 
 async def actualiser(message):
-    partie = base.lire_partie(message.id)
+    partie = await asyncio.to_thread(base.lire_partie, message.id)
     partie = await retrouver_pseudos(message, partie)
     rendu = await rendu_public(message, partie)
-    suite = base.suite_revanche(message.id) if partie.coups == 9 else None
+    suite = await asyncio.to_thread(base.suite_revanche, message.id) if partie.coups == 9 else None
     if suite:
         vue = rendu["view"]
         vue.remove_item(vue.revanche)
@@ -131,18 +132,18 @@ async def actualiser(message):
 async def ouvrir_partie(message, premier, second, niveau="", origine=None, pseudos=None, options=()):
     partie = Manche.nouvelle(premier, second, niveau, options)
     partie.pseudos = pseudos
-    base.creer_partie(message.id, message.guild.id, message.channel.id, partie, origine)
+    await asyncio.to_thread(base.creer_partie, message.id, message.guild.id, message.channel.id, partie, origine)
     rendu = await rendu_public(message, partie)
     await message.edit(**rendu)
 
 
-def creer_solo(interaction, niveau, origine=None, options=()):
+async def creer_solo(interaction, niveau, origine=None, options=()):
     # Identifiant durable de la manche, indépendant du message privé utilisé à la reprise.
     message = interaction.channel.get_partial_message(interaction.id)
     partie = Manche.nouvelle(interaction.user.id, 0, niveau, options)
     partie.solo_prive = True
     partie.pseudos = [interaction.user.display_name, NOM_BOT]
-    base.creer_partie(message.id, interaction.guild_id, interaction.channel_id, partie, origine)
+    await asyncio.to_thread(base.creer_partie, message.id, interaction.guild_id, interaction.channel_id, partie, origine)
     return message
 
 
@@ -155,7 +156,7 @@ async def nouveau_plateau(salon, premier, second, niveau="", origine=None, pseud
     fichiers = rendu.pop("attachments")
     message = await salon.send(files=fichiers, **rendu)
     try:
-        base.creer_partie(message.id, serveur.id, salon.id, partie, origine)
+        await asyncio.to_thread(base.creer_partie, message.id, serveur.id, salon.id, partie, origine)
     except Exception:
         await message.delete()
         raise
@@ -163,7 +164,8 @@ async def nouveau_plateau(salon, premier, second, niveau="", origine=None, pseud
 
 
 def bilan(partie: Manche) -> str:
-    return f"{resume(partie.options)} · Manche {partie.numero}"
+    mention = "Score final · dernière carte incluse" if partie.coups == 9 else "Score · grille + main"
+    return f"{resume(partie.options)} · Manche {partie.numero} · {mention}"
 
 
 async def presentation_main(message, partie, camp, plateau=None):
@@ -243,7 +245,9 @@ async def ouvrir_main(interaction, message, partie):
     joueur = interaction.user.id
     precedente = _mains_ouvertes.get((message.id, joueur))
     await afficher_main(interaction, message, partie, joueur)
-    if precedente:
+    # Deux clics sur le même plateau public ouvrent deux réponses privées distinctes.
+    if precedente and not (prive(interaction) and prive(precedente[0])
+                           and precedente[0].message.id == interaction.message.id):
         try:
             await precedente[0].delete_original_response()
         except discord.HTTPException:
@@ -258,9 +262,13 @@ async def changer_selection(interaction, message, joueur, coups, selection=None)
     differe = tour_en_cours.locked()
     if differe:
         await interaction.response.defer()
-    editer = interaction.edit_original_response if differe else interaction.response.edit_message
     async with tour_en_cours:
-        partie = base.lire_partie(message.id)
+        lecture = asyncio.create_task(asyncio.to_thread(base.lire_partie, message.id))
+        if not differe and not (await asyncio.wait([lecture], timeout=DELAI_RETOUR))[0]:
+            await interaction.response.defer()
+            differe = True
+        partie = await lecture
+        editer = interaction.edit_original_response if differe else interaction.response.edit_message
         if partie is None:
             await editer(content="Partie introuvable.", embed=None, attachments=[], view=None)
             return
@@ -284,7 +292,7 @@ async def changer_selection(interaction, message, joueur, coups, selection=None)
         retenir_main(message, joueur, interaction)
 
 
-class Attente(discord.ui.View):
+class Attente(VueJeu):
     def __init__(self, message, joueur, coups):
         super().__init__(timeout=900)
         self.message = message
@@ -333,7 +341,7 @@ async def mettre_a_jour_ecrans(message, partie, interaction, plateau, main, dire
             raise erreur
 
 
-class CasesPrivees(discord.ui.View):
+class CasesPrivees(VueJeu):
     def __init__(self, message, partie, joueur, nom):
         super().__init__(timeout=900)
         self.message = message
@@ -457,7 +465,7 @@ class CasesPrivees(discord.ui.View):
             fin = perf_counter()
             if fin - debut - pause >= SEUIL_LENT:
                 logging.warning(
-                    "Tour lent (%s) | attente %.0f ms | jeu et SQLite %.0f ms | "
+                    "Tour lent (%s) | attente %.0f ms | jeu et MongoDB %.0f ms | "
                     "rendu joueur %.0f ms | confirmation en parallèle %.0f ms | "
                     "mise à jour des écrans %.0f ms | total %.0f ms",
                     partie.niveau_ia or "Duel", attente * 1000, jeu * 1000, rendu * 1000,
@@ -465,7 +473,7 @@ class CasesPrivees(discord.ui.View):
                 )
 
 
-class MainPrivee(discord.ui.View):
+class MainPrivee(VueJeu):
     def __init__(self, message, partie, camp):
         super().__init__(timeout=900)
         for numero, nom in enumerate(partie.mains[camp], start=1):
@@ -479,23 +487,22 @@ class MainPrivee(discord.ui.View):
             self.add_item(bouton)
 
 
-class Plateau(discord.ui.View):
+class Plateau(VueJeu):
     def __init__(self):
         super().__init__(timeout=None)
 
     @discord.ui.button(label="Ma main", style=discord.ButtonStyle.primary, custom_id="trivium:main")
     async def main(self, interaction, bouton):
-        partie = base.lire_partie(interaction.message.id)
-        if not partie or interaction.user.id not in partie.joueurs:
-            await interaction.response.send_message("Cette main est réservée aux joueurs.", ephemeral=True)
-            return
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with verrou(interaction.message.id):
-            partie = base.lire_partie(interaction.message.id)
+            partie = await asyncio.to_thread(base.lire_partie, interaction.message.id)
+            if not partie or interaction.user.id not in partie.joueurs:
+                await interaction.edit_original_response(content="Cette main est réservée aux joueurs.")
+                return
             await ouvrir_main(interaction, interaction.message, partie)
 
 
-class FinSolo(discord.ui.View):
+class FinSolo(VueJeu):
     def __init__(self, message):
         super().__init__(timeout=900)
         self.message = message
@@ -504,16 +511,16 @@ class FinSolo(discord.ui.View):
     async def revanche(self, interaction, bouton):
         await interaction.response.defer()
         async with verrou(self.message.id):
-            partie = base.lire_partie(self.message.id)
+            partie = await asyncio.to_thread(base.lire_partie, self.message.id)
             if not partie or interaction.user.id != partie.joueurs[0] or partie.coups != 9:
                 return
-            suite = base.suite_revanche(self.message.id)
+            suite = await asyncio.to_thread(base.suite_revanche, self.message.id)
             if suite:
                 message = interaction.channel.get_partial_message(suite[0])
             else:
-                message = creer_solo(interaction, partie.niveau_ia, self.message.id, partie.options)
+                message = await creer_solo(interaction, partie.niveau_ia, self.message.id, partie.options)
             async with verrou(message.id):
-                await afficher_main(interaction, message, base.lire_partie(message.id), interaction.user.id)
+                await afficher_main(interaction, message, await asyncio.to_thread(base.lire_partie, message.id), interaction.user.id)
 
     @discord.ui.button(label="Menu")
     async def menu(self, interaction, bouton):
@@ -522,7 +529,7 @@ class FinSolo(discord.ui.View):
                                                 attachments=[], view=MenuAccueil())
 
 
-class Fin(discord.ui.View):
+class Fin(VueJeu):
     def __init__(self, demande=False):
         super().__init__(timeout=None)
         self.revanche.label = "Accepter la revanche" if demande else "Revanche"
@@ -533,11 +540,11 @@ class Fin(discord.ui.View):
         avant = interaction.message
         joueur = interaction.user.id
         async with verrou(avant.id):
-            partie = base.lire_partie(avant.id)
+            partie = await asyncio.to_thread(base.lire_partie, avant.id)
             if not partie or partie.coups != 9 or joueur not in partie.joueurs:
                 await interaction.followup.send("Réservé aux joueurs d’une partie terminée.", ephemeral=True)
                 return
-            suite = base.suite_revanche(avant.id)
+            suite = await asyncio.to_thread(base.suite_revanche, avant.id)
             if suite:
                 await actualiser(avant)
                 return
@@ -551,7 +558,7 @@ class Fin(discord.ui.View):
             else:
                 def demander(manche):
                     manche.demandeur_revanche = joueur
-                base.modifier_partie(avant.id, demander)
+                await asyncio.to_thread(base.modifier_partie, avant.id, demander)
                 await actualiser(avant)
 
     @discord.ui.button(label="Menu", custom_id="trivium:fin-menu")
@@ -560,7 +567,7 @@ class Fin(discord.ui.View):
         await interaction.response.send_message(embed=creer_embed_accueil(), view=MenuAccueil(), ephemeral=True)
 
 
-class Reprises(discord.ui.View):
+class Reprises(VueJeu):
     def __init__(self, lignes, page=0):
         super().__init__(timeout=300)
         options = []
@@ -571,9 +578,10 @@ class Reprises(discord.ui.View):
         choix = discord.ui.Select(placeholder="Choisis une partie", options=options)
         async def choisir(interaction):
             salon, message = map(int, choix.values[0].split("/"))
-            await retourner(interaction, salon, message, depuis_liste=True)
+            await retourner(interaction, salon, message)
         choix.callback = choisir
         self.add_item(choix)
+        ajouter_menu(self)
         for suivant, label in ((page-1, "Précédent"), (page+1, "Suivant")):
             if 0 <= suivant < (len(lignes)+24)//25:
                 bouton = discord.ui.Button(label=label)
@@ -583,17 +591,15 @@ class Reprises(discord.ui.View):
                 self.add_item(bouton)
 
 
-async def retourner(interaction, salon, message, depuis_liste=False):
-    if depuis_liste:
-        await interaction.response.defer()
-    else:
-        await interaction.response.defer(ephemeral=True, thinking=True)
+async def retourner(interaction, salon, message, *, acquitte=False):
+    if not acquitte:
+        await attendre(interaction)
     canal = interaction.client.get_partial_messageable(salon, guild_id=interaction.guild_id)
     plateau = canal.get_partial_message(message)
     async with verrou(message):
-        partie = base.lire_partie(message)
+        partie = await asyncio.to_thread(base.lire_partie, message)
         if partie is None or interaction.user.id not in partie.joueurs:
-            await interaction.edit_original_response(content="Partie introuvable.", view=None)
+            await interaction.edit_original_response(content="Partie introuvable.", embed=None, attachments=[], view=ajouter_menu(discord.ui.View()))
             return
         if partie.solo_prive:
             await ouvrir_main(interaction, plateau, partie)
@@ -601,7 +607,7 @@ async def retourner(interaction, salon, message, depuis_liste=False):
         try:
             partie = await actualiser(plateau)
         except discord.NotFound:
-            await interaction.edit_original_response(content="Le plateau de cette partie a été supprimé.", view=None)
+            await interaction.edit_original_response(content="Le plateau de cette partie a été supprimé.", embed=None, attachments=[], view=ajouter_menu(discord.ui.View()))
             return
         except discord.HTTPException:
             logging.warning("Impossible de rafraîchir le plateau public", exc_info=True)
