@@ -1,0 +1,16 @@
+# Le jeton, l’environnement local et les données de développement restent sur le PC.
+**
+!requirements.txt
+!requirements-dev.txt
+!main.py
+!journal.py
+!bot/*.py
+!ia/*.py
+!jeu/*.py
+!jeu/cartes.json
+!tests/*.py
+!assets/plateau/cassis-trame.png
+!assets/plats/*.svg
+!assets/polices/*.ttf
+!assets/polices/LICENCE.txt
+**/.env*
