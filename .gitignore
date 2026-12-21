@@ -6,6 +6,8 @@ mon_env/
 
 # Variables d'environnement
 .env
+.env.*
+!.env.example
 
 # Fichiers temporaires Python
 __pycache__/

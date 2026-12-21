@@ -4,6 +4,10 @@ Notre projet d’informatique de deuxième année à l’ESEO est un bot Discord
 On joue sur une grille de neuf cases avec des cartes illustrées par des plats.
 On peut défier un autre joueur ou affronter le bot.
 
+Pour mettre le bot en ligne ou tester une modification pendant qu’il tourne,
+voir le [guide Northflank](docs/northflank.md). Le lancement local reste indépendant.
+Deux instances connectées au même compte Discord risquent de répondre au même clic.
+
 ## Démarrer le bot sous Windows
 
 La version minimale du projet est **Python 3.12**.
@@ -23,7 +27,7 @@ py -3.12 -m venv .venv
 ```
 
 Si le projet a déjà un environnement virtuel et un fichier `.env`, on peut les garder.
-Sinon, créer un fichier `.env` à côté de `main.py` et compléter les deux premières lignes.
+Sinon, copier `.env.example` dans `.env` à côté de `main.py` et compléter les deux premières lignes.
 
 ```dotenv
 DISCORD_TOKEN=
