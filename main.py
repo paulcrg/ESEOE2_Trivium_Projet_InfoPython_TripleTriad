@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 import discord
-from pymongo.errors import PyMongoError
+from pymongo.errors import ConnectionFailure, PyMongoError
 from discord.ext import commands
 from dotenv import load_dotenv
 
@@ -15,16 +15,44 @@ from bot.parties import Plateau, Fin
 from bot.preparations import initialiser_parties
 
 
+def configuration():
+    """En local, les variables déjà définies restent prioritaires sur le .env."""
+    cloud = os.getenv("TRIVIUM_CLOUD") == "1"
+    if not cloud:
+        load_dotenv(Path(__file__).with_name(".env"))
+    token = os.getenv("DISCORD_TOKEN", "").strip()
+    serveur = os.getenv("DISCORD_GUILD_ID", "").strip()
+    if not token:
+        raise ValueError("DISCORD_TOKEN est manquant.")
+    if not serveur.isdecimal() or int(serveur) == 0:
+        raise ValueError("DISCORD_GUILD_ID doit être l’identifiant numérique du serveur.")
+    if cloud and not os.getenv("MONGODB_URI", "").strip():
+        raise ValueError("MONGODB_URI est obligatoire dans le conteneur.")
+    return token, int(serveur)
+
+
+async def preparer_base():
+    """Laisse à MongoDB le temps de démarrer en cas de redémarrage simultané."""
+    for tentative in range(3):
+        try:
+            await asyncio.to_thread(initialiser_parties)
+            return
+        except ConnectionFailure:
+            if tentative < 2:
+                logging.warning("MongoDB indisponible, nouvelle tentative dans 3 s.")
+                await asyncio.sleep(3)
+        except PyMongoError:
+            break
+    raise RuntimeError("Échec MongoDB. Vérifie le service, MONGODB_URI et MONGODB_DB.")
+
+
 class TriviumBot(commands.Bot):
     def __init__(self, serveur_id: int):
         super().__init__(command_prefix="!", intents=discord.Intents.default())
         self.serveur = discord.Object(id=serveur_id)
 
     async def setup_hook(self):
-        try:
-            await asyncio.to_thread(initialiser_parties)
-        except PyMongoError:
-            raise RuntimeError("MongoDB indisponible. Vérifie le service, MONGODB_URI et MONGODB_DB.") from None
+        await preparer_base()
         await self.add_cog(Commandes())
         self.add_view(MenuAccueil())
         self.add_view(Plateau())
@@ -48,9 +76,5 @@ class TriviumBot(commands.Bot):
 
 if __name__ == "__main__":
     print(f"Trivium | Cassis + MongoDB | {Path(__file__).resolve()}")
-    load_dotenv(Path(__file__).with_name(".env"))
-    token = os.getenv("DISCORD_TOKEN")
-    serveur_id = os.getenv("DISCORD_GUILD_ID", "")
-    if not token or not serveur_id.isdecimal():
-        raise ValueError("Vérifie DISCORD_TOKEN et DISCORD_GUILD_ID dans ton .env.")
-    TriviumBot(int(serveur_id)).run(token)
+    token, serveur_id = configuration()
+    TriviumBot(serveur_id).run(token)
