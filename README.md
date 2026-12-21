@@ -30,6 +30,8 @@ DISCORD_TOKEN=
 DISCORD_GUILD_ID=
 MONGODB_URI=mongodb://127.0.0.1:27017
 MONGODB_DB=trivium
+GROQ_API_KEY=
+GROQ_MODEL=openai/gpt-oss-20b
 ```
 
 Il faut un serveur MongoDB accessible. Les deux valeurs MongoDB ci-dessus sont
@@ -87,7 +89,7 @@ permettent de les parcourir en boucle. Quitter le catalogue réinitialise ce sui
    Une pose sans prise ne change rien au score. Chaque capture transfère un
    point au joueur qui la réalise. Les défis isolés comptent uniquement les
    cartes sur la grille.
-   En solo, le résultat de ta pose reste visible 1,8 seconde avant la réponse
+   En solo, le résultat de ta pose reste visible au moins 1,8 seconde avant la réponse
    du bot dans le même message. En duel, aucune pause n’est imposée.
 5. Pour reprendre après une déconnexion, utiliser `/reprendre`. Les sauvegardes
    antérieures à l’ajout des options conservent les anciens réglages.
@@ -123,7 +125,7 @@ Le journal ne doit pas être publié.
 
 - Paul a travaillé sur l’intégration Discord, l’interface et le rendu des cartes.
 - Philippe a travaillé sur le plateau et les règles de capture.
-- Nils a travaillé sur le catalogue et le bot aléatoire. L’intégration du LLM avec Groq reste prévue.
+- Nils a travaillé sur le catalogue, le bot aléatoire et le joueur LLM avec Groq.
 
 ## Comment le bot choisit sa carte
 
@@ -133,7 +135,7 @@ Le journal ne doit pas être publié.
 | Intermédiaire | Retient les coups qui capturent le plus de cartes, puis les départage au hasard. |
 | Minimax | Essaie chaque coup en tenant compte de la meilleure réponse adverse. |
 | Expert | Cherche jusqu’à la fin de la partie, avec une limite de temps. |
-| LLM · Groq | En développement. Le menu reste ouvert et aucune partie ne démarre. |
+| LLM · Groq | Un modèle choisit une carte et une case parmi les coups autorisés. |
 
 Les anciennes parties « Tactique » et « Stratégique » utilisent respectivement
 Intermédiaire et Minimax. Les quatre niveaux locaux fonctionnent sans clé Groq.
@@ -164,14 +166,42 @@ approfondir la recherche. Si le temps est écoulé, il garde le dernier résulta
 complet. En Open, il optimise le score de la manche quand il atteint la fin
 de la recherche. Il peut aussi perdre si la distribution est défavorable.
 
-### Pour intégrer Groq
+### Jouer contre Groq
 
-Le choix `Groq` est réservé dans `ChoixIA.choisir` de `bot/interface.py`.
-Quand le modèle fonctionnera, ajouter son cas dans `Manche.coup_ia` de
-`bot/manche.py`, puis retirer le message d’attente du menu.
-Le résultat attendu est un couple `(nom_de_carte, indice_de_case)` qui appartient
-à `self.choix()`. Les cases vont de 0 pour A1 à 8 pour C3.
-Le fichier `ia/llm.py` reste indépendant des quatre niveaux locaux.
+1. Crée une clé sur [Groq Console](https://console.groq.com/keys). Ajoute
+   `GROQ_API_KEY` à ton fichier `.env` local et garde les autres lignes.
+   Ne partage jamais cette clé sur Discord ou GitHub. `GROQ_MODEL` est facultatif.
+   Le modèle par défaut est `openai/gpt-oss-20b`. On peut aussi choisir
+   `openai/gpt-oss-120b`. Les deux utilisent un schéma JSON strict.
+2. Pour vérifier la clé et le modèle, exécute la commande ci-dessous depuis
+   le dossier du projet. Elle consomme une requête réelle sur une position
+   fictive. Elle ne lance ni Discord ni MongoDB. Seule une réponse valide du
+   modèle peut afficher **Groq OK**.
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m tests.verifier_groq
+   ```
+
+3. Redémarre le bot et choisis **/jouer → Affronter l’IA → LLM · Groq**.
+   Sans clé, le menu reste ouvert. Une manche normale demande au plus
+   quatre appels, un par pose du bot. Mort subite peut ajouter une manche.
+
+Le modèle reçoit les valeurs des cartes visibles, leurs camps, les cases
+et les règles. La main du joueur est transmise uniquement en Open. Ni les
+pseudos ni les identifiants Discord ne sont nécessaires. Le moteur vérifie
+la réponse et applique lui-même les captures et les combos.
+
+L’appel réseau se fait pendant l’aperçu de la pose, avec un délai réseau de
+4 secondes par opération et sans nouvelle tentative automatique. Trois requêtes
+au maximum peuvent être en cours en même temps. Le tour et son journal sont
+enregistrés en une seule écriture après la décision.
+
+Si le modèle est indisponible ou propose un coup illégal, le niveau Intermédiaire
+joue ce coup. Un message sous l’image l’indique. Dans `journal.py`, chaque
+réponse porte la mention **Bot (Groq)** ou **Bot (Intermédiaire)**.
+En cas de problème, regarde le terminal du bot. Une erreur 401 invite à
+vérifier la clé, 403 ou 404 à vérifier l’accès au modèle et 429 à attendre le
+renouvellement du quota. Le bot suspend les appels lors d’une erreur 429.
 
 ## Vérifier le projet
 
@@ -184,6 +214,6 @@ hors ligne, sans jeton Discord ni serveur MongoDB.
 .\.venv\Scripts\python.exe -m tests.mesure_ia
 ```
 
-Les tests utilisent des interactions Discord simulées et des collections en mémoire via mongomock.
-La deuxième commande compare les quatre niveaux sur les mêmes 32 positions par
+Les tests simulent Discord, les réponses HTTP de Groq et les collections MongoDB avec mongomock.
+La dernière commande compare les quatre niveaux locaux sur les mêmes 32 positions par
 tour. Elle mesure uniquement la décision de l’IA, sans le réseau ni le rendu.

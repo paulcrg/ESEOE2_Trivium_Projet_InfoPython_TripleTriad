@@ -1,8 +1,10 @@
 """État sauvegardé des parties Discord."""
+import logging
 import random
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 
+from ia.llm import BotLLM, GroqIndisponible
 from ia.minimax import choisir_coup
 from ia.random import BotRandom
 from jeu.carte import Carte
@@ -33,6 +35,8 @@ class Manche:
     numero: int = 1
     derniere_case: int | None = None
     retournees: list[int] = field(default_factory=list)
+
+    source_ia: str = ""
 
     @property
     def version(self) -> int:
@@ -137,7 +141,21 @@ class Manche:
             # Même tirage uniforme que dans la liste de toutes les combinaisons.
             index, case = divmod(random.randrange(len(main) * len(libres)), len(libres))
             return main[index], libres[case]
-        if self.niveau_ia in ("Intermédiaire", "Tactique"):
+        if self.niveau_ia == "Groq":
+            camp = self.tour
+            main = [self.carte_du_camp(nom, camp) for nom in self.mains[camp]]
+            adverse = []
+            if "open" in self.options:
+                adverse = [self.carte_du_camp(nom, 1-camp) for nom in self.mains[1-camp]]
+            try:
+                index, position = BotLLM().demander_coup(self.plateau_de_jeu(), main, self.options, adverse)
+            except GroqIndisponible as erreur:
+                logging.warning("Groq indisponible (%s), coup Intermédiaire.", erreur)
+                self.source_ia = "Intermédiaire"
+            else:
+                self.source_ia = "Groq"
+                return main[index].nom, CASES.index(position)
+        if self.niveau_ia in ("Intermédiaire", "Tactique", "Groq"):
             camp = self.tour
             if "identique" in self.options or "plus" in self.options:
                 coups = self.choix()
@@ -165,12 +183,18 @@ class Manche:
         self.dernier += f"\n**5–5 · Mort subite** · Manche {self.numero} avec les cartes contrôlées."
 
     def jouer_tour(self, joueur: int, nom: str, case: int,
-                   journal: list[dict] | None = None, etapes: list["Manche"] | None = None) -> None:
+                   journal: list[dict] | None = None, etapes: list["Manche"] | None = None,
+                   avant_ia: Callable[["Manche"], None] | None = None) -> None:
+        self.source_ia = ""
         self.dernier = self.jouer(joueur, nom, case, journal)
         if self.niveau_ia and self.coups < 9 and self.joueurs[self.tour] == 0:
-            if etapes is not None:
+            if avant_ia is not None:
+                avant_ia(Manche.restaurer(self.sauvegarde()))
+            elif etapes is not None:
                 etapes.append(Manche.restaurer(self.sauvegarde()))
             self.dernier += "\n" + self.jouer(0, *self.coup_ia(), journal)
+            if journal is not None and self.source_ia:
+                journal[-1]["source_ia"] = self.source_ia
         if self.coups == 9 and self.score(0) == 5 and "mort" in self.options:
             if etapes is not None and self.niveau_ia:
                 etapes.append(Manche.restaurer(self.sauvegarde()))

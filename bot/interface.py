@@ -11,6 +11,7 @@ from bot.preparations import lire_partie, parties_joueur
 from bot.parties import Reprises, retourner, creer_solo, ouvrir_main, verrou
 from bot.catalogue import ouvrir_catalogue
 from bot.visuels import CASSIS
+from ia.llm import cle_configuree
 from jeu.regles import resume
 
 
@@ -83,8 +84,8 @@ class ChoixIA(VueJeu):
                                  description="Choisit son coup en anticipant ta meilleure réponse"),
             discord.SelectOption(label="Expert", value="Expert",
                                  description="Analyse plusieurs tours et cherche à prévoir la fin de partie"),
-            discord.SelectOption(label="LLM · Groq (à venir)", value="Groq",
-                                 description="En développement · Choisis un autre niveau pour jouer"),
+            discord.SelectOption(label="LLM · Groq", value="Groq",
+                                 description="Le modèle choisit son coup à partir des cartes visibles"),
         ],
     )
     async def choisir(self, interaction, selection):
@@ -92,9 +93,9 @@ class ChoixIA(VueJeu):
         if self.lancement:
             await interaction.response.defer()
             return
-        if niveau == "Groq":
+        if niveau == "Groq" and not cle_configuree():
             await interaction.response.edit_message(
-                content="Groq est en développement. Choisis l’un des quatre autres niveaux.",
+                content="Groq n’est pas configuré. Choisis un autre niveau ou demande au responsable du bot d’ajouter GROQ_API_KEY.",
                 view=self,
             )
             return

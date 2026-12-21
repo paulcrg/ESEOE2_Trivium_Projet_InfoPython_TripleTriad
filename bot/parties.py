@@ -165,6 +165,8 @@ async def nouveau_plateau(salon, premier, second, niveau="", origine=None, pseud
 
 def bilan(partie: Manche) -> str:
     mention = "Score final · dernière carte incluse" if partie.coups == 9 else "Score · grille + main"
+    if partie.source_ia == "Intermédiaire":
+        mention += " · Groq indisponible, coup joué par l’IA locale"
     return f"{resume(partie.options)} · Manche {partie.numero} · {mention}"
 
 
@@ -349,6 +351,7 @@ class CasesPrivees(VueJeu):
         self.nom = nom
         self.tour = partie.version
         self.etapes = []
+        self.attendre_groq = partie.niveau_ia == "Groq" and partie.solo_prive and partie.coups < 8
         self.en_cours = False
         for i, position in enumerate(CASES):
             bouton = discord.ui.Button(label=position, row=i//3, disabled=partie.plateau[i] is not None)
@@ -362,11 +365,11 @@ class CasesPrivees(VueJeu):
         await changer_selection(interaction, self.message, self.joueur, self.tour)
         self.stop()
 
-    async def preparer(self, case):
+    async def preparer(self, case, avant_ia=None):
         debut = perf_counter()
         self.etapes.clear()
         partie = await asyncio.to_thread(
-            base.jouer_tour, self.message.id, self.tour, self.joueur, self.nom, case, self.etapes
+            base.jouer_tour, self.message.id, self.tour, self.joueur, self.nom, case, self.etapes, avant_ia
         )
         jeu = perf_counter() - debut
         partie = await retrouver_pseudos(self.message, partie)
@@ -396,16 +399,43 @@ class CasesPrivees(VueJeu):
         finally:
             self.en_cours = False
 
+    async def apercu_groq(self, interaction, calcul, pose):
+        # La pose a été validée sur la version lue en base. Si le clic est
+        # périmé, le calcul se termine sans produire de pose.
+        await asyncio.wait([calcul, pose], return_when=asyncio.FIRST_COMPLETED)
+        if not pose.done():
+            return 0
+        etat = pose.result()
+        rendu = await presentation_main(self.message, etat, etat.joueurs.index(self.joueur))
+        rendu.update(view=None, content="**Groq prépare sa réponse…**")
+        try:
+            await interaction.edit_original_response(**rendu)
+        except (discord.HTTPException, TimeoutError):
+            logging.warning("Aperçu Groq indisponible")
+            return 0
+        return perf_counter() + DUREE_POSE
+
     async def traiter_clic(self, interaction, case):
         debut = perf_counter()
         tour = verrou(self.message.id)
-        direct = not tour.locked()
+        direct = not tour.locked() and not self.attendre_groq
         if not direct:
             await interaction.response.defer()
 
         async with tour:
             attente = perf_counter() - debut
-            calcul = asyncio.create_task(self.preparer(case))
+            fin_apercu = 0
+            if self.attendre_groq:
+                boucle = asyncio.get_running_loop()
+                pose = boucle.create_future()
+
+                def signaler(etat):
+                    boucle.call_soon_threadsafe(pose.set_result, etat)
+
+                calcul = asyncio.create_task(self.preparer(case, signaler))
+                fin_apercu = await self.apercu_groq(interaction, calcul, pose)
+            else:
+                calcul = asyncio.create_task(self.preparer(case))
             # Réponse unique dans le cas courant. Si le calcul dure, donner
             # un retour sur la même main pendant que le bot continue à jouer.
             confirmation = 0
@@ -435,7 +465,9 @@ class CasesPrivees(VueJeu):
                     await afficher_main(interaction, self.message, partie, self.joueur)
                 return
 
-            pause = 0
+            pause = max(0, fin_apercu - perf_counter())
+            if pause:
+                await asyncio.sleep(pause)
             if self.etapes:
                 intermediaire = self.etapes.pop()
                 apercu = main

@@ -29,6 +29,8 @@ def afficher(db, partie=None):
     print(f"Partie {partie}  |  {mode}  |  {resume(doc['etat']['options'])}  |  heures UTC")
     for coup in doc["journal"]:
         camp = ("J1", "J2" if mode == "Duel" else "Bot")[coup["camp"]]
+        if coup.get("source_ia"):
+            camp += f" ({coup['source_ia']})"
         prises = ", ".join(coup["prises"]) or "aucune"
         grille = [coup["camps"].count(i) for i in (0, 1)]
         print(f"\n{coup['date_utc']:%Y-%m-%d %H:%M:%S}  M{coup['manche']} T{coup['tour']}/9  {camp}  "

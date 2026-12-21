@@ -1,166 +1,166 @@
+"""Joueur Groq. Le réseau est appelé depuis le thread de calcul de la manche."""
 from __future__ import annotations
 
-from collections.abc import Collection
 import json
+import logging
 import os
+from collections.abc import Collection, Sequence
+from functools import lru_cache
+from threading import BoundedSemaphore
+from time import monotonic
 
-from groq import Groq
+from groq import APIError, Groq, RateLimitError
 
 from ia.random import BotRandom
 from jeu.carte import Carte
-from jeu.plateau import TAILLE, Plateau
+from jeu.plateau import Plateau
 from jeu.regles import resume
+
+MODELE = "openai/gpt-oss-20b"
+DELAI_GROQ = 4.0
+# Laisser des threads disponibles pour les images, MongoDB et les autres joueurs.
+_places = BoundedSemaphore(3)
+_reprise = 0.0
+logger = logging.getLogger(__name__)
+
+
+class GroqIndisponible(Exception):
+    """Motif court, sans contenu de requête, réponse ou secret."""
+
+
+def cle_configuree() -> bool:
+    return bool(os.getenv("GROQ_API_KEY", "").strip())
+
+
+@lru_cache(maxsize=1)
+def _client(cle: str) -> Groq:
+    # Le client HTTP synchrone partage ses connexions entre les tours.
+    return Groq(api_key=cle, timeout=DELAI_GROQ, max_retries=0)
+
+
+def _valeurs(carte: Carte) -> str:
+    return f"{carte.haut},{carte.droite},{carte.bas},{carte.gauche}"
+
+
+def _format_coup(taille: int, libres: list[str]) -> dict:
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "coup", "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "index_carte": {"type": "integer", "enum": list(range(taille))},
+                    "position": {"type": "string", "enum": libres},
+                },
+                "required": ["index_carte", "position"],
+                "additionalProperties": False,
+            },
+        },
+    }
 
 
 class BotLLM:
-    """
-    IA pilotée par un LLM (via l'API Groq) pour Triple Triad.
+    """IA pilotée par un LLM via l'API Groq."""
 
-    """
+    def __init__(self, modele: str | None = None):
+        self.modele = modele or os.getenv("GROQ_MODEL", "").strip() or MODELE
 
-    def __init__(self, modele: str = "llama-3.3-70b-versatile"):
-        """Initialise le client Groq à partir de la variable GROQ_API_KEY."""
-        self.modele: str = modele
-        self._fallback: BotRandom = BotRandom()
-
-        cle_api: str | None = os.getenv("GROQ_API_KEY")
-        if not cle_api:
-            raise ValueError(
-                "La variable d'environnement GROQ_API_KEY est manquante dans le fichier .env."
-            )
-        self._client: Groq = Groq(api_key=cle_api)
-
-    def _formater_plateau(self, plateau: Plateau):
-        """Décrit chaque case du plateau (A1 à C3) avec sa carte et ses 4 valeurs."""
-        lignes_txt: list[str] = []
-        for l in range(TAILLE):
-            for c in range(TAILLE):
-                pos = Plateau.nom_position(l, c)
-                carte = plateau.obtenir_carte(l, c)
-                if carte is None:
-                    lignes_txt.append(f"- {pos} : vide")
-                else:
-                    lignes_txt.append(
-                        f"- {pos} : {carte.nom} (camp={carte.proprietaire}, "
-                        f"H={carte.haut}, D={carte.droite}, B={carte.bas}, G={carte.gauche})"
-                    )
-        return "\n".join(lignes_txt)
-
-    def _expliquer_regles(self, options: Collection[str]) :
-        """Explique au LLM les règles actives pour cette partie."""
-        regles: list[str] = [
-            "Règle de base : quand tu poses une carte, chaque côté (H=haut, D=droite, B=bas, G=gauche) "
-            "est comparé au côté opposé de la carte adverse adjacente. "
-            "Si ta valeur est STRICTEMENT supérieure, tu captures la carte adverse."
+    def _expliquer_regles(self, options: Collection[str]) -> str:
+        regles = [
+            "Compare chaque côté au côté opposé du voisin. Capture chaque ennemi strictement plus faible."
         ]
         if "identique" in options:
-            regles.append(
-                "Règle Identique active : si au moins 2 côtés de ta carte sont égaux aux côtés "
-                "adjacents (alliés ou ennemis), toutes les cartes ennemies concernées sont capturées "
-                "et déclenchent un Combo en chaîne."
-            )
+            regles.append("Identique : au moins deux contacts égaux capturent les ennemis concernés.")
         if "plus" in options:
-            regles.append(
-                "Règle Plus active : si au moins 2 paires de côtés en contact ont la même somme "
-                "(ta valeur + valeur adjacente), toutes les cartes ennemies concernées sont capturées "
-                "et déclenchent un Combo en chaîne."
-            )
-        return "\n".join(regles)
+            regles.append("Plus : au moins deux contacts de même somme capturent les ennemis concernés.")
+        if "identique" in options or "plus" in options:
+            regles.append("Les alliés comptent pour les paires. Ces prises spéciales enchaînent des prises normales.")
+        if "mort" in options:
+            regles.append("À 5-5, rejoue avec les cartes que tu contrôles.")
+        return " ".join(regles)
 
-    def _construire_prompt(
-        self,
-        plateau: Plateau,
-        main: list[Carte],
-        options: Collection[str],
-    ) :
-        """Construit le prompt complet envoyé au LLM."""
-        cases_libres: list[str] = [
-            Plateau.nom_position(l, c) for l, c in plateau.cases_libres()
+    def _construire_prompt(self, plateau: Plateau, main: list[Carte], options: Collection[str],
+                           main_adverse: Sequence[Carte] = ()) -> str:
+        # Ni noms ni identifiants. Les propriétaires deviennent « toi » ou « adv ».
+        lignes = [
+            f"Triple Triad 3x3, lignes ABC de haut en bas, colonnes 123 de gauche à droite. {resume(options)}.",
+            "Valeurs dans l'ordre haut,droite,bas,gauche. Maximise tes cartes contrôlées (main comprise) "
+            "après 9 poses. Protège tes côtés faibles.",
+            self._expliquer_regles(options),
+            "Plateau :",
         ]
-        main_txt: str = "\n".join(
-            f"- index {i} : {carte.nom} (camp={carte.proprietaire}, "
-            f"H={carte.haut}, D={carte.droite}, B={carte.bas}, G={carte.gauche})"
-            for i, carte in enumerate(main)
-        )
+        for l, ligne in enumerate(plateau.cases):
+            for c, carte in enumerate(ligne):
+                if carte is not None:
+                    camp = "toi" if carte.proprietaire == main[0].proprietaire else "adv"
+                    lignes.append(f"{Plateau.nom_position(l, c)} {camp} {_valeurs(carte)}")
+        lignes.append("Cases libres : " + " ".join(Plateau.nom_position(*p) for p in plateau.cases_libres()))
+        lignes.append("Ta main par index :")
+        lignes.extend(f"{i} : {_valeurs(carte)}" for i, carte in enumerate(main))
+        if "open" in options:
+            lignes.append("Main adverse : " + " / ".join(map(_valeurs, main_adverse)))
+        lignes.append("Renvoie uniquement un objet JSON avec index_carte (entier) et position (case libre).")
+        return "\n".join(lignes)
 
-        return (
-            f"Tu joues à Triple Triad sur un plateau 3x3 (A1 à C3). "
-            f"Mode : {resume(options)}.\n"
-            f"{self._expliquer_regles(options)}\n\n"
-            f"État actuel du plateau :\n{self._formater_plateau(plateau)}\n\n"
-            f"Cases libres autorisées : {cases_libres}\n\n"
-            f"Ta main :\n{main_txt}\n\n"
-            "Choisis le meilleur coup pour maximiser tes captures et protéger tes côtés faibles.\n"
-            'Réponds UNIQUEMENT avec un JSON valide de la forme : '
-            '{"index_carte": 0, "position": "B2"}'
-        )
-
-    def _est_coup_valide(
-        self,
-        plateau: Plateau,
-        main: list[Carte],
-        index_carte: int,
-        position: str,
-    ) :
-        """Vérifie que l'index de carte et la position renvoyés par le LLM sont légaux."""
-        if not (0 <= index_carte < len(main)):
-            return False
+    def demander_coup(self, plateau: Plateau, main: list[Carte], options: Collection[str] = (),
+                      main_adverse: Sequence[Carte] = ()) -> tuple[int, str]:
+        """Un seul appel. Signale tout échec pour laisser le moteur choisir le secours."""
+        global _reprise
+        libres = [Plateau.nom_position(*p) for p in plateau.cases_libres()]
+        if not main or not libres:
+            raise ValueError("Aucun coup disponible.")
+        cle = os.getenv("GROQ_API_KEY", "").strip()
+        if not cle:
+            raise GroqIndisponible("clé absente")
+        if monotonic() < _reprise:
+            raise GroqIndisponible("quota, attente avant nouvel essai")
+        if not _places.acquire(blocking=False):
+            raise GroqIndisponible("trop de parties simultanées")
         try:
-            ligne, colonne = Plateau.convertir_position(position)
-        except ValueError:
-            return False
-        return plateau.case_libre(ligne, colonne)
-
-    def choisir_coup(
-        self,
-        plateau: Plateau,
-        main: list[Carte],
-        options: Collection[str] = (),
-    ) -> tuple[int, str]:
-        """
-        Demande un coup au LLM et retourne `(index_carte, 'B2')`,
-        directement compatible avec `Partie.jouer_coup(index_carte, position)`.
-        """
-        if not main:
-            raise ValueError("La main de l'IA est vide : impossible de jouer.")
-        if plateau.est_plein():
-            raise ValueError("Le plateau est plein : aucun coup disponible.")
-
-        prompt: str = self._construire_prompt(plateau, main, options)
-
-        try:
-            reponse = self._client.chat.completions.create(
-                model=self.modele,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "Tu es un joueur stratégique de Triple Triad. Tu réponds uniquement en JSON.",
-                    },
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.2,
-                response_format={"type": "json_object"},
+            parametres = {"response_format": {"type": "json_object"}}
+            if self.modele in (MODELE, "openai/gpt-oss-120b"):
+                parametres = {"response_format": _format_coup(len(main), libres), "reasoning_effort": "low"}
+            reponse = _client(cle).chat.completions.create(
+                model=self.modele, max_completion_tokens=768, temperature=0.2,
+                messages=[{"role": "user", "content": self._construire_prompt(
+                    plateau, main, options, main_adverse)}],
+                **parametres,
             )
-            contenu: str = (reponse.choices[0].message.content or "").strip()
-            donnees: dict[str, object] = json.loads(contenu)
+        except RateLimitError as erreur:
+            # Pendant le délai demandé par Groq, les autres tours restent locaux.
+            try:
+                delai = float(erreur.response.headers.get("retry-after", "30"))
+            except ValueError:
+                delai = 30
+            _reprise = monotonic() + min(3600, max(1, delai))
+            raise GroqIndisponible("HTTP 429, quota atteint") from None
+        except (APIError, OSError, ImportError, ValueError) as erreur:
+            statut = getattr(erreur, "status_code", None)
+            motif = f"HTTP {statut}" if statut else type(erreur).__name__
+            raise GroqIndisponible(motif) from None
+        finally:
+            _places.release()
 
-            index_carte: int = int(donnees["index_carte"])  # type: ignore[arg-type]
-            position: str = str(donnees["position"]).strip().upper()
+        try:
+            donnees = json.loads(reponse.choices[0].message.content)
+            index = donnees["index_carte"]
+            position = donnees["position"].strip().upper()
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            raise GroqIndisponible("réponse illisible") from None
+        if type(index) is not int or not 0 <= index < len(main) or position not in libres:
+            raise GroqIndisponible("coup illégal")
+        return index, position
 
-            if self._est_coup_valide(plateau, main, index_carte, position):
-                return index_carte, position
-        except Exception:
-            pass
+    def choisir_coup(self, plateau: Plateau, main: list[Carte],
+                     options: Collection[str] = ()) -> tuple[int, str]:
+        """Interface du jeu en console, avec le secours de base de BotRandom."""
+        try:
+            return self.demander_coup(plateau, main, options)
+        except GroqIndisponible as erreur:
+            logger.warning("Groq indisponible (%s), coup local.", erreur)
+            return BotRandom().choisir_coup(plateau, main)
 
-        return self._fallback.choisir_coup(plateau, main)
-
-    def choisir_coup_coordonnees(
-        self,
-        plateau: Plateau,
-        main: list[Carte],
-        options: Collection[str] = (),
-    ):
-        """Variante retournant `(index_carte, ligne, colonne)`."""
+    def choisir_coup_coordonnees(self, plateau: Plateau, main: list[Carte], options: Collection[str] = ()):
         index_carte, position = self.choisir_coup(plateau, main, options)
-        ligne, colonne = Plateau.convertir_position(position)
-        return index_carte, ligne, colonne
+        return index_carte, *Plateau.convertir_position(position)
