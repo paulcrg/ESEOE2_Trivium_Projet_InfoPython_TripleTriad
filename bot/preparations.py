@@ -63,13 +63,13 @@ def _modifier(message, operation, coups):
 
 
 def jouer_tour(message: int, tour: int, joueur: int, nom: str, case: int,
-               etapes: list[Manche] | None = None) -> Manche:
+               etapes: list[Manche] | None = None, avant_ia=None) -> Manche:
     coups, images = [], []
 
     def jouer(partie):
         if partie.version != tour:
             raise ValueError("Ce choix appartient à un ancien tour.")
-        partie.jouer_tour(joueur, nom, case, coups, images if etapes is not None else None)
+        partie.jouer_tour(joueur, nom, case, coups, images if etapes is not None else None, avant_ia)
 
     partie = _modifier(message, jouer, coups)
     if etapes is not None:

@@ -273,6 +273,7 @@ class Parcours(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Paul", texte)
         self.assertNotIn(cases.nom, texte)
 
+    @patch.dict("os.environ", GROQ_API_KEY="  ")
     async def test_groq_laisse_le_menu_ouvert_sans_lancer_de_partie(self):
         from bot.interface import ChoixIA
 
