@@ -1,4 +1,5 @@
-"""Résolution d'une pose sans modifier le plateau. Utilisée aussi par les IA."""
+"""Calcul des captures, des règles spéciales et des combos."""
+
 from collections import Counter
 from collections.abc import Collection
 
@@ -6,38 +7,53 @@ from jeu.plateau import DIRECTIONS
 
 CASES = tuple(f"{ligne}{colonne}" for ligne in "ABC" for colonne in (1, 2, 3))
 COTES = ("haut", "droite", "bas", "gauche")
-LIBELLES = {"cache": "Classique", "open": "Open", "identique": "Identique",
-            "plus": "Plus", "mort": "Mort subite"}
+LIBELLES = {
+    "cache": "Classique",
+    "open": "Open",
+    "identique": "Identique",
+    "plus": "Plus",
+    "mort": "Mort subite",
+}
 
 
 def resume(options: Collection[str]) -> str:
+    """Donne le nom des règles choisies pour la partie."""
     return " · ".join(label for cle, label in LIBELLES.items() if cle in options) or "Classique"
 
 
 def voisins(case: int) -> list[tuple[int, int, int]]:
+    """Renvoie les cases voisines et les deux côtés à comparer pour chacune."""
     ligne, colonne = divmod(case, 3)
+    # Les côtés sont rangés dans le sens horaire. Deux indices de plus donnent le côté opposé.
     resultat = []
     for cote, (dl, dc, _, _) in enumerate(DIRECTIONS):
-        l, c = ligne + dl, colonne + dc
-        if 0 <= l < 3 and 0 <= c < 3:
-            resultat.append((3 * l + c, cote, (cote + 2) % 4))
+        i, j = ligne + dl, colonne + dc
+        if 0 <= i < 3 and 0 <= j < 3:
+            resultat.append((3 * i + j, cote, (cote + 2) % 4))
     return resultat
 
 
 VOISINS = [voisins(case) for case in range(9)]
 
 
-def resoudre(plateau: list[str | None], camps: list[int | None], valeurs: dict[str, list[int]],
-             nom: str, case: int, camp: int, options: Collection[str],
-             detail: list[str] | None = None) -> dict[int, str]:
-    """Renvoie chaque case prise une seule fois, avec la cause de la capture."""
+def resoudre(
+    plateau: list[str | None],
+    camps: list[int | None],
+    valeurs: dict[str, list[int]],
+    nom: str,
+    case: int,
+    camp: int,
+    options: Collection[str],
+    detail: list[str] | None = None,
+) -> dict[int, str]:
+    """Renvoie les cases capturées et la raison de chaque prise, sans modifier la grille."""
+    # Une carte alliée peut aussi servir à former une paire.
     contacts = []
     for voisin, cote, oppose in VOISINS[case]:
         cible = plateau[voisin]
         if cible is not None:
             contacts.append((voisin, valeurs[nom][cote], valeurs[cible][oppose]))
 
-    # Les alliés peuvent compléter une paire, mais ne changent jamais de camp.
     identique = "identique" in options and sum(a == b for _, a, b in contacts) >= 2
     sommes = Counter(a + b for _, a, b in contacts) if "plus" in options else {}
     prises = {}
@@ -65,14 +81,17 @@ def resoudre(plateau: list[str | None], camps: list[int | None], valeurs: dict[s
         if detail is not None:
             detail.append(f"{CASES[voisin]} {plateau[voisin]} ({comparaison}) · {bilan}")
 
-    # Une prise ordinaire seule ne déclenche jamais de propagation.
+    # Seules les prises Identique et Plus peuvent démarrer un combo.
     while file_combo:
         source = file_combo.pop()
+        depart = plateau[source]
+        assert depart is not None  # Une prise concerne forcément une case occupée.
         for voisin, cote, oppose in VOISINS[source]:
-            if voisin in prises or camps[voisin] != 1 - camp:
+            cible = plateau[voisin]
+            if cible is None or voisin in prises or camps[voisin] != 1 - camp:
                 continue
-            a = valeurs[plateau[source]][cote]
-            b = valeurs[plateau[voisin]][oppose]
+            a = valeurs[depart][cote]
+            b = valeurs[cible][oppose]
             if a > b:
                 prises[voisin] = f"Combo depuis {CASES[source]} · {a} > {b}"
                 file_combo.append(voisin)

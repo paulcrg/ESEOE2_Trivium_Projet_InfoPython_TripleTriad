@@ -1,34 +1,54 @@
+"""Choix de l’adversaire et réponse à un défi."""
+
 import asyncio
 import logging
-from pymongo.errors import PyMongoError
 
 import discord
+from pymongo.errors import PyMongoError
 
-from bot.navigation import ajouter_menu, retour_regles
+from bot.navigation import ajouter_menu, retour_regles, salon_de_jeu
 from bot.parties import ouvrir_partie
 from jeu.regles import resume
 
 
 class Invitation(discord.ui.View):
-    def __init__(self, serveur, auteur, adversaire, options=()):
+    """
+    Objet permettant au joueur défié de répondre à une invitation
+
+    Attributs : auteur -> discord.User | discord.Member
+                adversaire -> discord.User | discord.Member
+                options -> tuple[str, ...]
+                message -> discord.Message | None
+                fermee -> bool
+                verrou -> asyncio.Lock
+    """
+
+    def __init__(
+        self,
+        auteur: discord.User | discord.Member,
+        adversaire: discord.User | discord.Member,
+        options: tuple[str, ...] = (),
+    ) -> None:
         self.options = tuple(options)
         super().__init__(timeout=120)
-        self.serveur = serveur
         self.auteur = auteur
         self.adversaire = adversaire
-        self.message = None
+        self.message: discord.Message | None = None
         self.fermee = False
         self.verrou = asyncio.Lock()
 
-    async def interaction_check(self, interaction):
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        """Vérifie que seul le joueur invité répond au défi."""
         if interaction.user.id == self.adversaire.id:
             return True
         await interaction.response.send_message(
-            "Seul le joueur défié peut répondre à cette invitation.", ephemeral=True,
+            "Seul le joueur défié peut répondre à cette invitation.",
+            ephemeral=True,
         )
         return False
 
-    async def repondre(self, interaction, accepte):
+    async def repondre(self, interaction: discord.Interaction, accepte: bool) -> None:
+        """Lance le duel en cas d’accord ou ferme l’invitation."""
         await interaction.response.defer()
         async with self.verrou:
             if self.fermee:
@@ -36,35 +56,45 @@ class Invitation(discord.ui.View):
                 return
             if accepte:
                 try:
-                    await ouvrir_partie(interaction.message, self.auteur.id, self.adversaire.id,
-                                        pseudos=[self.auteur.display_name, self.adversaire.display_name],
-                                        options=self.options)
+                    if interaction.message is None:
+                        return
+                    await ouvrir_partie(
+                        interaction.message,
+                        self.auteur.id,
+                        self.adversaire.id,
+                        pseudos=[self.auteur.display_name, self.adversaire.display_name],
+                        options=self.options,
+                    )
                 except PyMongoError:
                     logging.exception("Création du duel impossible")
                     await interaction.followup.send("Création impossible. Réessaie.", ephemeral=True)
                     return
                 except discord.HTTPException:
-                    await interaction.followup.send("Duel enregistré. Ouvre /reprendre pour le retrouver.", ephemeral=True)
+                    await interaction.followup.send(
+                        "Duel enregistré. Ouvre /reprendre pour le retrouver.", ephemeral=True
+                    )
                 self.fermee = True
                 self.stop()
                 return
-            else:
-                texte = f"{self.adversaire.mention} a refusé le défi de {self.auteur.mention}."
+            texte = f"{self.adversaire.mention} a refusé le défi de {self.auteur.mention}."
             self.fermee = True
             self.stop()
             await interaction.edit_original_response(
-                content=texte, view=None, allowed_mentions=discord.AllowedMentions.none(),
+                content=texte,
+                view=None,
+                allowed_mentions=discord.AllowedMentions.none(),
             )
 
     @discord.ui.button(label="Accepter", style=discord.ButtonStyle.success)
-    async def accepter(self, interaction, bouton):
+    async def accepter(self, interaction: discord.Interaction, bouton: discord.ui.Button) -> None:
         await self.repondre(interaction, True)
 
     @discord.ui.button(label="Refuser", style=discord.ButtonStyle.danger)
-    async def refuser(self, interaction, bouton):
+    async def refuser(self, interaction: discord.Interaction, bouton: discord.ui.Button) -> None:
         await self.repondre(interaction, False)
 
-    async def on_timeout(self):
+    async def on_timeout(self) -> None:
+        """Ferme le défi si le joueur ne répond pas dans les deux minutes."""
         async with self.verrou:
             if self.fermee or self.message is None:
                 return
@@ -76,18 +106,27 @@ class Invitation(discord.ui.View):
 
 
 class ChoixAdversaire(discord.ui.View):
-    def __init__(self, options=()):
+    """
+    Menu pour choisir le joueur à défier
+
+    Attributs : options -> tuple[str, ...]
+                envoi_en_cours -> bool
+    """
+
+    def __init__(self, options: tuple[str, ...] = ()) -> None:
         super().__init__(timeout=180)
         self.options = tuple(options)
         self.envoi_en_cours = False
-        retour_regles(self)
+        retour_regles(self, self.options)
 
     @discord.ui.select(cls=discord.ui.UserSelect, placeholder="Choisis ton adversaire")
-    async def selectionner(self, interaction, selection):
+    async def selectionner(self, interaction: discord.Interaction, selection: discord.ui.UserSelect) -> None:
+        """Envoie une invitation au membre choisi."""
         adversaire = selection.values[0]
         if adversaire.id == interaction.user.id or adversaire.bot:
             await interaction.response.edit_message(
-                content="Choisis un autre joueur du serveur, avec un compte humain.", view=self,
+                content="Choisis un autre joueur du serveur, avec un compte humain.",
+                view=self,
             )
             return
         if self.envoi_en_cours:
@@ -96,9 +135,9 @@ class ChoixAdversaire(discord.ui.View):
 
         self.envoi_en_cours = True
         await interaction.response.defer()
-        invitation = Invitation(interaction.guild_id, interaction.user, adversaire, self.options)
+        invitation = Invitation(interaction.user, adversaire, self.options)
         try:
-            invitation.message = await interaction.channel.send(
+            invitation.message = await salon_de_jeu(interaction).send(
                 f"{adversaire.mention}, {interaction.user.mention} te défie à Triple Triad !\n"
                 f"**{resume(self.options)}** · Tu as deux minutes pour répondre.",
                 view=invitation,
@@ -115,5 +154,6 @@ class ChoixAdversaire(discord.ui.View):
             return
         self.stop()
         await interaction.edit_original_response(
-            content=f"Invitation publiée pour {adversaire.mention}.", view=ajouter_menu(discord.ui.View()),
+            content=f"Invitation publiée pour {adversaire.mention}.",
+            view=ajouter_menu(discord.ui.View()),
         )

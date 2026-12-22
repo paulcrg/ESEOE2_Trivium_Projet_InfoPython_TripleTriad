@@ -1,4 +1,5 @@
-"""Essai réel facultatif. Un seul appel, aucune sauvegarde ni connexion Discord."""
+"""Test de Groq avec une requête réelle, sans Discord ni MongoDB."""
+
 from pathlib import Path
 from time import perf_counter
 
@@ -9,7 +10,8 @@ from jeu.carte import Carte
 from jeu.plateau import Plateau
 
 
-def verifier():
+def verifier() -> None:
+    """Envoie une seule position de test au modèle configuré."""
     load_dotenv(Path(__file__).resolve().parents[1] / ".env")
     bot = BotLLM()
     plateau = Plateau()
@@ -19,7 +21,9 @@ def verifier():
     try:
         index, position = bot.demander_coup(plateau, main, ("cache",))
     except GroqIndisponible as erreur:
-        raise SystemExit(f"Groq indisponible ({erreur}). Vérifie GROQ_API_KEY, GROQ_MODEL et le quota.") from None
+        raise SystemExit(
+            f"Groq indisponible ({erreur}). Vérifie GROQ_API_KEY, GROQ_MODEL et le quota."
+        ) from None
     print(f"Groq OK · {bot.modele} · carte {index + 1} en {position} · {perf_counter() - debut:.2f} s")
 
 

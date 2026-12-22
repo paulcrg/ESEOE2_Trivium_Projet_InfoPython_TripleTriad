@@ -1,4 +1,5 @@
 """Contrôles du rendu JPEG que Discord reçoit en Open et en Classique."""
+
 import unittest
 from unittest.mock import patch
 
@@ -22,7 +23,7 @@ class FaceAFace(unittest.TestCase):
                 fichier = visuels.image_plateau(partie, self.noms, camp, grille)
             appels = [appel.args for appel in placer.call_args_list]
             self.assertEqual(len(appels), 10)
-            for ligne, joueur in ((appels[:5], 1-camp), (appels[5:], camp)):
+            for ligne, joueur in ((appels[:5], 1 - camp), (appels[5:], camp)):
                 self.assertEqual([a[4] for a in ligne], partie.mains[joueur])
                 self.assertTrue(all(a[6] == joueur for a in ligne))
                 self.assertTrue(all(a[1] + a[3] < b[1] for a, b in zip(ligne, ligne[1:])))

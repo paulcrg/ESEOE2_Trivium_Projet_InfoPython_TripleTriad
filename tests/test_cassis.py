@@ -1,25 +1,28 @@
+"""Tests des scores, des défis et de la navigation dans les menus."""
+
 import io
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
+import discord
 import mongomock
 from pymongo.errors import DuplicateKeyError
 
 import journal
 from bot import preparations as base
-from bot.commandes import Commandes
-from bot.catalogue import Catalogue, PAR_NIVEAU, PAR_NOM
-from bot.visuels import dessiner_plateau, fond_partie, fond_prive, vue_privee
+from bot.catalogue import PAR_NIVEAU, PAR_NOM, Catalogue
 from bot.entrainement import DEFIS, essayer, position_defi
 from bot.interface import MenuAccueil
 from bot.manche import CASES, Manche
-from tests.test_parcours_discord import interaction
+from bot.visuels import dessiner_plateau, fond_partie, fond_prive, vue_privee
+from tests.simulations import interaction, lancer_commande
 
 
 class Scores(unittest.TestCase):
-    def test_score_de_cinq_a_cinq_et_transfert_par_prise(self):
+    def test_score_de_cinq_a_cinq_et_transfert_par_prise(self) -> None:
         p = Manche.nouvelle(11, 22)
         self.assertEqual([p.score(0), p.score(1)], [5, 5])
         for tour in range(9):
@@ -32,7 +35,7 @@ class Scores(unittest.TestCase):
                 self.assertEqual([p.score(0), p.score(1)], [5, 5])
         self.assertEqual(p.score(1), p.camps.count(1) + 1)
 
-    def test_fond_intact_sous_les_deux_scores(self):
+    def test_fond_intact_sous_les_deux_scores(self) -> None:
         p = Manche.nouvelle(11, 22)
         noms = ["Paul", "Philippe"]
         public = dessiner_plateau(p, noms)
@@ -47,26 +50,31 @@ class Scores(unittest.TestCase):
                 zone = (x, haut + 365, x + marge, haut + 410)
                 self.assertEqual(prive.crop(zone).tobytes(), fond_prive(ouvert).crop(zone).tobytes())
 
-    def test_defis_jouables(self):
+    def test_defis_jouables(self) -> None:
         for i, defi in enumerate(DEFIS):
-            solutions = [(nom, case) for nom in defi.main for case in CASES
-                         if case not in defi.cibles and essayer(position_defi(i), nom, case)[0]]
+            solutions = [
+                (nom, case)
+                for nom in defi.main
+                for case in CASES
+                if case not in defi.cibles and essayer(position_defi(i), nom, case)[0]
+            ]
             self.assertTrue(solutions)
         self.assertEqual(solutions, [("Tiramisu", "B2")])
         self.assertIn("Combo", essayer(position_defi(2), "Tiramisu", "B2")[1])
 
 
 class Navigation(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        self.db = mongomock.MongoClient().trivium.parties
+    def setUp(self) -> None:
+        self.db: mongomock.Collection = mongomock.MongoClient().trivium.parties
         self.enterContext(patch.object(base, "collection", return_value=self.db))
         base.initialiser_parties()
-        self.msg = SimpleNamespace(id=12, flags=SimpleNamespace(ephemeral=True), channel=None)
+        self.msg: Any = SimpleNamespace(id=12, flags=SimpleNamespace(ephemeral=True), channel=None)
 
-    async def clic(self, vue, label):
+    async def clic(self, vue: discord.ui.View, label: str) -> dict:
         it = interaction(11, self.msg)
         it.user.display_name = "Paul"
         bouton = next(b for b in vue.children if getattr(b, "label", None) == label)
+        assert isinstance(bouton, discord.ui.Button)
         self.assertFalse(bouton.disabled)
         await bouton.callback(it)
         it.response.send_message.assert_not_awaited()
@@ -74,16 +82,32 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         reponse = it.response.edit_message.await_args or it.edit_original_response.await_args
         return reponse.kwargs
 
-    async def test_un_message_pour_le_parcours(self):
+    async def test_un_message_pour_le_parcours(self) -> None:
         it = interaction(11, self.msg)
         it.message = None
-        cmd = Commandes()
-        await cmd.menu.callback(cmd, it)
+        await lancer_commande("menu", it)
         self.assertTrue(it.response.send_message.await_args.kwargs["ephemeral"])
         vue = it.response.send_message.await_args.kwargs["view"]
-        for label in ("Règles du jeu", "Menu", "Entraînement", "Indice", "1 · Croissant", "B1",
-                      "Réessayer", "Autre défi", "Menu", "Cartes", "Menu", "Reprendre",
-                      "Open", "Affronter l’IA", "Retour aux règles", "Défier un joueur", "Retour aux règles", "Menu"):
+        for label in (
+            "Règles du jeu",
+            "Menu",
+            "Entraînement",
+            "Indice",
+            "1 · Croissant",
+            "B1",
+            "Réessayer",
+            "Autre défi",
+            "Menu",
+            "Cartes",
+            "Menu",
+            "Reprendre",
+            "Open",
+            "Affronter l’IA",
+            "Retour aux règles",
+            "Défier un joueur",
+            "Retour aux règles",
+            "Menu",
+        ):
             reponse = await self.clic(vue, label)
             vue = reponse["view"]
             if label == "B1":
@@ -94,18 +118,17 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(reponse["attachments"], [])
                 self.assertIsInstance(vue, MenuAccueil)
 
-    async def test_ancien_menu_public(self):
+    async def test_ancien_menu_public(self) -> None:
         self.msg.flags.ephemeral = False
         it = interaction(11, self.msg)
         await MenuAccueil().regles.callback(it)
         self.assertTrue(it.response.send_message.await_args.kwargs["ephemeral"])
         it.response.edit_message.assert_not_awaited()
 
-    async def test_fiche_directe_et_suivante(self):
+    async def test_fiche_directe_et_suivante(self) -> None:
         it = interaction(11, self.msg)
         it.message = None
-        cmd = Commandes()
-        await cmd.cartes.callback(cmd, it, "Raclette")
+        await lancer_commande("cartes", it, "Raclette")
         vue = it.response.send_message.await_args.kwargs["view"]
         suivant = await self.clic(vue, "Suivant →")
         self.assertNotEqual(suivant["embed"].title, "Raclette")
@@ -113,7 +136,7 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(retour["embed"].title, "Raclette")
         self.assertEqual(len(retour["attachments"]), 1)
 
-    async def test_cinq_niveaux_et_retour_sur_la_derniere_fiche(self):
+    async def test_cinq_niveaux_et_retour_sur_la_derniere_fiche(self) -> None:
         vue = Catalogue(PAR_NOM["Raclette"])
         for n in (1, 2, 3, 5, 4):
             rendu = await self.clic(vue, f"Niv. {n}")
@@ -128,11 +151,10 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         autre = await self.clic(Catalogue(PAR_NOM["Baguette"]), "Niv. 4")
         self.assertEqual(autre["embed"].title, PAR_NIVEAU[4][0])
 
-    async def test_entree_directe_liste_et_boucle(self):
+    async def test_entree_directe_liste_et_boucle(self) -> None:
         it = interaction(11, self.msg)
         it.message = None
-        cmd = Commandes()
-        await cmd.cartes.callback(cmd, it)
+        await lancer_commande("cartes", it)
         rendu = it.response.send_message.await_args.kwargs
         self.assertEqual(rendu["embed"].title, "Baguette")
         self.assertTrue(rendu["ephemeral"])
@@ -150,13 +172,13 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fiche.title, "Croissant")
         self.assertIn("2 sur 16", fiche.footer.text)
 
-    async def test_toutes_les_fiches_respectent_les_limites_discord(self):
+    async def test_toutes_les_fiches_respectent_les_limites_discord(self) -> None:
         for carte in PAR_NOM.values():
             rows = Catalogue(carte).to_components()
             self.assertEqual([len(r["components"]) for r in rows], [5, 1, 3])
             self.assertLessEqual(len(rows[1]["components"][0]["options"]), 25)
 
-    def test_journal_et_revanche_unique(self):
+    def test_journal_et_revanche_unique(self) -> None:
         p = Manche.nouvelle(11, 22)
         base.creer_partie(100, 1, 2, p)
         base.creer_partie(200, 1, 2, p, 100)
