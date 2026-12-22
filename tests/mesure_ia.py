@@ -1,4 +1,4 @@
-"""Lancer avec python -m tests.mesure_ia depuis la racine du projet."""
+"""Mesure du temps de décision des quatre IA locales."""
 
 import random
 from statistics import median
@@ -7,9 +7,9 @@ from time import perf_counter
 from bot.manche import Manche
 
 
-def positions():
-    # Chaque niveau aura les mêmes mains et les mêmes cases occupées.
-    exemples = {1: [], 3: [], 5: [], 7: []}
+def positions() -> dict[int, list[Manche]]:
+    """Prépare les mêmes positions de départ pour les quatre niveaux locaux."""
+    exemples: dict[int, list[Manche]] = {1: [], 3: [], 5: [], 7: []}
     for seed in range(32):
         random.seed(seed)
         partie = Manche.nouvelle(11, 0)

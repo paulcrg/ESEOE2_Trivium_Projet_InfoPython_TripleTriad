@@ -1,22 +1,24 @@
+"""Démarrage du bot sur le serveur Discord choisi."""
+
 import asyncio
 import logging
 import os
 from pathlib import Path
 
 import discord
-from pymongo.errors import ConnectionFailure, PyMongoError
 from discord.ext import commands
 from dotenv import load_dotenv
+from pymongo.errors import ConnectionFailure, PyMongoError
 
 from bot.commandes import Commandes
-from bot.visuels import precharger_visuels
 from bot.interface import MenuAccueil
-from bot.parties import Plateau, Fin
+from bot.parties import Fin, Plateau
 from bot.preparations import initialiser_parties
+from bot.visuels import precharger_visuels
 
 
-def configuration():
-    """En local, les variables déjà définies restent prioritaires sur le .env."""
+def configuration() -> tuple[str, int]:
+    """Lit le jeton du bot et vérifie le numéro du serveur Discord."""
     cloud = os.getenv("TRIVIUM_CLOUD") == "1"
     if not cloud:
         load_dotenv(Path(__file__).with_name(".env"))
@@ -31,8 +33,8 @@ def configuration():
     return token, int(serveur)
 
 
-async def preparer_base():
-    """Laisse à MongoDB le temps de démarrer en cas de redémarrage simultané."""
+async def preparer_base() -> None:
+    """Essaie trois fois de joindre MongoDB si la connexion échoue."""
     for tentative in range(3):
         try:
             await asyncio.to_thread(initialiser_parties)
@@ -47,11 +49,18 @@ async def preparer_base():
 
 
 class TriviumBot(commands.Bot):
-    def __init__(self, serveur_id: int):
+    """
+    Objet qui relie le jeu au serveur Discord
+
+    Attributs : serveur -> discord.Object
+    """
+
+    def __init__(self, serveur_id: int) -> None:
         super().__init__(command_prefix="!", intents=discord.Intents.default())
         self.serveur = discord.Object(id=serveur_id)
 
-    async def setup_hook(self):
+    async def setup_hook(self) -> None:
+        """Prépare la base, les menus et les commandes avant la première partie."""
         await preparer_base()
         await self.add_cog(Commandes())
         self.add_view(MenuAccueil())
@@ -59,18 +68,18 @@ class TriviumBot(commands.Bot):
         self.add_view(Fin())
         self.tree.copy_global_to(guild=self.serveur)
         # Le chargement des illustrations se fait pendant la synchronisation.
-        commandes, _ = await asyncio.gather(
-            self.tree.sync(guild=self.serveur), self.precharger()
-        )
+        commandes, _ = await asyncio.gather(self.tree.sync(guild=self.serveur), self.precharger())
         print(f"{len(commandes)} commandes synchronisées sur le serveur.")
 
-    async def precharger(self):
+    async def precharger(self) -> None:
+        """Charge les illustrations avant que les joueurs ouvrent le menu."""
         try:
             await asyncio.to_thread(precharger_visuels)
         except Exception:
             logging.exception("Préchargement interrompu, les autres plats seront chargés à la demande.")
 
-    async def on_ready(self):
+    async def on_ready(self) -> None:
+        """Indique dans le terminal que le bot est connecté."""
         print(f"{self.user} est en ligne !")
 
 

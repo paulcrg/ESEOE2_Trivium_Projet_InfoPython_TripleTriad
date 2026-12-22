@@ -1,12 +1,22 @@
+"""Création des cartes et distribution des mains."""
+
 import json
 import random
+from collections.abc import Collection
 from pathlib import Path
 
 
 class Carte:
     """
-    Représente une carte Triple Triad.
-    Les valeurs des 4 côtés vont de 1 à 10.
+    Objet représentant une carte du jeu
+
+    Attributs : nom -> str
+                haut -> int
+                droite -> int
+                bas -> int
+                gauche -> int
+                niveau -> int
+                proprietaire -> str | None
     """
 
     def __init__(
@@ -18,8 +28,8 @@ class Carte:
         gauche: int,
         niveau: int = 1,
         proprietaire: str | None = None,
-    ):
-        for cote, val in (("haut", haut),("droite", droite),("bas", bas),("gauche", gauche)):
+    ) -> None:
+        for cote, val in (("haut", haut), ("droite", droite), ("bas", bas), ("gauche", gauche)):
             if not (1 <= val <= 10):
                 raise ValueError(f"La valeur '{cote}' de {nom} doit être entre 1 et 10 (reçu: {val}).")
 
@@ -29,15 +39,15 @@ class Carte:
         self.bas = bas
         self.gauche = gauche
         self.niveau = niveau
-        self.proprietaire: str | None = proprietaire  # "Joueur1", "Joueur2" ou "IA"
+        self.proprietaire: str | None = proprietaire
 
     @staticmethod
-    def formaterValeur(val: int) -> str:
-        """Convertit la valeur numérique en affichage Triple Triad (10 -> 'A')"""
+    def formater_valeur(val: int) -> str:
+        """Affiche un A si la valeur vaut 10."""
         return "A" if val == 10 else str(val)
 
-    def copier(self, proprietaire: str | None = None):
-        """Retourne une copie indépendante de la carte pour éviter de modifier le catalogue"""
+    def copier(self, proprietaire: str | None = None) -> "Carte":
+        """Copie la carte pour ne pas modifier celle du catalogue."""
         return Carte(
             nom=self.nom,
             haut=self.haut,
@@ -48,27 +58,14 @@ class Carte:
             proprietaire=proprietaire if proprietaire is not None else self.proprietaire,
         )
 
-    def affichage_compact(self):
-        """Affichage sur une ligne"""
-        h = self.formaterValeur(self.haut)
-        d = self.formaterValeur(self.droite)
-        b = self.formaterValeur(self.bas)
-        g = self.formaterValeur(self.gauche)
-        return f"**{self.nom}** (Niv.{self.niveau}) — 'H:{h} D:{d} B:{b} G:{g}'"
+    def __str__(self) -> str:
+        h = self.formater_valeur(self.haut)
+        d = self.formater_valeur(self.droite)
+        b = self.formater_valeur(self.bas)
+        g = self.formater_valeur(self.gauche)
+        return f"{self.nom} (Niv.{self.niveau})\n   {h}\n {g}   {d}\n   {b}"
 
-    def __str__(self):
-        h = self.formaterValeur(self.haut)
-        d = self.formaterValeur(self.droite)
-        b = self.formaterValeur(self.bas)
-        g = self.formaterValeur(self.gauche)
-        return (
-            f"{self.nom} (Niv.{self.niveau})\n"
-            f"   {h}\n"
-            f" {g}   {d}\n"
-            f"   {b}"
-        )
-
-    def __repr__(self):
+    def __repr__(self) -> str:
         return (
             f"Carte(nom={self.nom!r}, H={self.haut}, D={self.droite}, "
             f"B={self.bas}, G={self.gauche}, proprietaire={self.proprietaire!r})"
@@ -78,7 +75,7 @@ class Carte:
 FICHIER_CARTES = Path(__file__).with_name("cartes.json")
 
 
-def charger_catalogue(chemin: Path = FICHIER_CARTES):
+def charger_catalogue(chemin: Path = FICHIER_CARTES) -> list[Carte]:
     """Lit le fichier JSON et crée un objet Carte pour chaque entrée."""
     with open(chemin, encoding="utf-8") as fichier:
         donnees = json.load(fichier)
@@ -89,20 +86,13 @@ CATALOGUE_CARTES: list[Carte] = charger_catalogue()
 
 
 class Deck:
-    """Distribution des mains de 5 cartes"""
+    """
+    Classe qui distribue les cartes aux deux joueurs
+    """
 
     @staticmethod
-    def generer_main_aleatoire(proprietaire: str, taille: int = 5):
-        """Tire un nombre 'taille' de cartes au hasard dans le catalogue"""
-        selection = random.sample(CATALOGUE_CARTES, k=taille)
-        return [carte.copier(proprietaire=proprietaire) for carte in selection]
-
-    @staticmethod
-    def generer_main_equilibree(proprietaire: str, exclus=()):
-        """
-        Tire une main équilibrée de 5 cartes :
-        1 carte de chaque niveau (1, 2, 3, 4 et 5).
-        """
+    def generer_main_equilibree(proprietaire: str, exclus: Collection[str] = ()) -> list[Carte]:
+        """Tire une carte par niveau en évitant les plats déjà distribués."""
         main: list[Carte] = []
         for niveau in range(1, 6):
             cartes_niveau = [c for c in CATALOGUE_CARTES if c.niveau == niveau and c.nom not in exclus]

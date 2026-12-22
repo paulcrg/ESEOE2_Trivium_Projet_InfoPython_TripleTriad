@@ -1,27 +1,52 @@
-"""Recherche d'un coup sur une copie légère du plateau."""
+"""Recherche du meilleur coup pour les niveaux Minimax et Expert."""
+
+from __future__ import annotations
 
 import random
 from time import perf_counter
+from typing import TYPE_CHECKING
 
 from jeu.regles import VOISINS, resoudre
 
+if TYPE_CHECKING:
+    from bot.manche import Manche
+
+# Un coup contient le nom du plat et le numéro de la case.
+Coup = tuple[str, int]
+CoupAvecPrises = tuple[str, int, list[int]]
+Resultat = tuple[int, Coup | None]
+
 
 class Recherche:
-    def __init__(self, partie):
+    """
+    Objet qui permet de tester plusieurs coups sans modifier la vraie partie
+
+    Attributs : plateau -> list[str | None]
+                camps -> list[int | None]
+                valeurs -> dict[str, list[int]]
+                mains -> list[list[str]]
+                tour -> int
+                libres -> list[int]
+                limite -> float | None
+                options -> list[str]
+                special -> bool
+    """
+
+    def __init__(self, partie: Manche) -> None:
         self.plateau = partie.plateau.copy()
         self.camps = partie.camps.copy()
         self.valeurs = partie.valeurs
         self.mains = [main.copy() for main in partie.mains]
         self.tour = partie.tour
         self.libres = [i for i, nom in enumerate(self.plateau) if nom is None]
-        self.limite = None
+        self.limite: float | None = None
         self.options = partie.options
         self.special = "identique" in self.options or "plus" in self.options
         if "cache" in self.options:
             self.estimer_main()
 
     def estimer_main(self) -> None:
-        """En partie fermée, on simule une main plausible à partir des cartes visibles."""
+        """En Classique, tire une main possible sans consulter les cartes cachées."""
         from jeu.carte import CATALOGUE_CARTES
 
         visibles = set(self.plateau) | set(self.mains[self.tour])
@@ -33,32 +58,37 @@ class Recherche:
         for c in cartes:
             self.valeurs[c.nom] = [c.haut, c.droite, c.bas, c.gauche]
 
-    def captures(self, nom, case, camp):
+    def captures(self, nom: str, case: int, camp: int) -> list[int]:
+        """Cherche les cases que le bot prendrait en jouant ce coup."""
         if self.special:
             return list(resoudre(self.plateau, self.camps, self.valeurs, nom, case, camp, self.options))
         attaque = self.valeurs[nom]
         prises = []
         for voisin, cote, oppose in VOISINS[case]:
-            if self.camps[voisin] == 1 - camp:
-                defense = self.valeurs[self.plateau[voisin]]
+            cible = self.plateau[voisin]
+            if cible is not None and self.camps[voisin] == 1 - camp:
+                defense = self.valeurs[cible]
                 if attaque[cote] > defense[oppose]:
                     prises.append(voisin)
         return prises
 
-    def poser(self, nom, case, camp, prises):
+    def poser(self, nom: str, case: int, camp: int, prises: list[int]) -> None:
+        """Simule la pose et change le camp des cartes prises."""
         self.plateau[case] = nom
         self.camps[case] = camp
         for voisin in prises:
             self.camps[voisin] = camp
 
-    def annuler(self, case, camp, prises):
+    def annuler(self, case: int, camp: int, prises: list[int]) -> None:
+        """Remet la grille dans son état avant la simulation."""
         self.plateau[case] = None
         self.camps[case] = None
         for voisin in prises:
             self.camps[voisin] = 1 - camp
 
-    def coups_tries(self, camp, libres):
-        # Tester les grosses captures en premier facilite les coupures alpha-bêta.
+    def coups_tries(self, camp: int, libres: list[int]) -> list[CoupAvecPrises]:
+        """Classe les coups du plus grand au plus petit nombre de prises."""
+        # Tester les plus grosses prises en premier permet d’écarter plus vite les autres coups.
         coups = []
         for case in libres:
             for nom in self.mains[camp]:
@@ -67,8 +97,8 @@ class Recherche:
         coups.sort(key=lambda coup: len(coup[2]), reverse=True)
         return coups
 
-    def dernier_coup(self, camp, libres, score, beta):
-        # Au dernier coup, compter les prises suffit.
+    def dernier_coup(self, camp: int, libres: list[int], score: int, beta: int) -> Resultat:
+        """Compte les prises quand il reste une seule pose à étudier."""
         meilleur = -1
         choix = None
         for case in libres:
@@ -81,9 +111,11 @@ class Recherche:
                     return score + meilleur, choix
         return score + meilleur, choix
 
-    def deux_dernieres_cases(self, camp, libres, score, alpha, beta):
-        # L'adversaire n'a plus qu'une carte et une case après notre pose.
-        # On peut donc calculer sa réponse sans trier ni créer un autre tour.
+    def deux_dernieres_cases(
+        self, camp: int, libres: list[int], score: int, alpha: int, beta: int
+    ) -> Resultat:
+        """Teste les deux dernières cases quand la réponse adverse est imposée."""
+        # Après la pose, il ne reste qu’une carte à l’adversaire et une seule case libre.
         reponse = self.mains[1 - camp][0]
         meilleur = None
         for i, case in enumerate(libres):
@@ -103,8 +135,23 @@ class Recherche:
                         return alpha, meilleur
         return alpha, meilleur
 
-    def minimax(self, camp, libres, profondeur, score, alpha, beta, coups=None):
-        """Le score est toujours vu par le joueur qui va poser une carte."""
+    def minimax(
+        self,
+        camp: int,
+        libres: list[int],
+        profondeur: int,
+        score: int,
+        alpha: int,
+        beta: int,
+        coups: list[CoupAvecPrises] | None = None,
+    ) -> Resultat:
+        """
+        Compare les coups en supposant que l’adversaire joue au mieux.
+
+        La profondeur correspond au nombre de poses à simuler.
+        La borne alpha représente le meilleur score déjà garanti.
+        La recherche s’arrête à beta car l’adversaire peut déjà faire aussi bien ailleurs.
+        """
         if self.limite is not None and perf_counter() >= self.limite:
             raise TimeoutError
 
@@ -118,11 +165,11 @@ class Recherche:
             coups = self.coups_tries(camp, libres)
         meilleur_coup = None
         for nom, case, prises in coups:
-            # La pose déplace une carte de la main au plateau. Seules les
-            # captures changent le score, y compris au dernier tour.
+            # Poser une carte la déplace de la main à la grille.
+            # Seules les captures changent le score.
             points = score + len(prises)
-            # S'il ne reste qu'une réponse, l'adversaire ne peut que
-            # réduire notre gain. Inutile de simuler un coup déjà moins bon.
+            # La dernière réponse adverse peut seulement réduire le gain.
+            # Si le gain est déjà inférieur ou égal à alpha, la simulation s’arrête ici.
             if profondeur == 2 and points <= alpha:
                 continue
 
@@ -132,11 +179,11 @@ class Recherche:
             main.pop(index)
             restantes = [i for i in libres if i != case]
             try:
-                # Changement de joueur, donc de signe et de bornes (Négamax).
-                adverse, _ = self.minimax(1 - camp, restantes, profondeur - 1,
-                                          -points, -beta, -alpha)
+                # Le gain d’un joueur est la perte de l’autre, d’où le changement de signe.
+                adverse, _ = self.minimax(1 - camp, restantes, profondeur - 1, -points, -beta, -alpha)
                 points = -adverse
             finally:
+                # La grille et la main sont rétablies même si le temps de calcul est écoulé.
                 main.insert(index, nom)
                 self.annuler(case, camp, prises)
 
@@ -148,8 +195,8 @@ class Recherche:
         return alpha, meilleur_coup
 
 
-def choisir_coup(partie, expert=False, budget=0.5):
-    """Minimax regarde deux poses. Expert essaie ensuite quatre, six puis huit poses."""
+def choisir_coup(partie: Manche, expert: bool = False, budget: float = 0.5) -> Coup:
+    """Teste deux poses puis va plus loin en Expert si le temps le permet."""
     recherche = Recherche(partie)
     camp = recherche.tour
     libres = recherche.libres
@@ -159,22 +206,25 @@ def choisir_coup(partie, expert=False, budget=0.5):
     if expert:
         coups = recherche.coups_tries(camp, libres)
     else:
-        # Même départage aléatoire que l'ancien niveau Stratégique.
-        coups = [(nom, case, recherche.captures(nom, case, camp))
-                 for nom, case in partie.choix()]
+        # Le mélange départage les coups de même score.
+        coups = [(nom, case, recherche.captures(nom, case, camp)) for nom, case in partie.choix()]
         random.shuffle(coups)
     profondeur = min(2, len(libres))
     _, choix = recherche.minimax(camp, libres, profondeur, 0, -100, 100, coups)
+    if choix is None:
+        raise ValueError("Aucun coup disponible.")
     if not expert:
         return choix
 
-    # On garde le dernier résultat complet si le calcul suivant prend trop de temps.
+    # En cas de dépassement du délai, le dernier calcul terminé donne le coup à jouer.
     recherche.limite = perf_counter() + budget
     while profondeur < len(libres):
         profondeur = min(profondeur + 2, len(libres))
         coups.sort(key=lambda coup: coup[:2] != choix)
         try:
-            _, choix = recherche.minimax(camp, libres, profondeur, 0, -100, 100, coups)
+            _, suivant = recherche.minimax(camp, libres, profondeur, 0, -100, 100, coups)
+            if suivant is not None:
+                choix = suivant
         except TimeoutError:
             break
     return choix

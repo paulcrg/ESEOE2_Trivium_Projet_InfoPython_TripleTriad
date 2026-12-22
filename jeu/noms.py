@@ -1,4 +1,5 @@
-"""Noms du catalogue et correspondances pour les parties déjà enregistrées."""
+"""Recherche des plats et anciens noms utilisés dans les sauvegardes."""
+
 import re
 import unicodedata
 
@@ -18,7 +19,8 @@ ANCIENS_NOMS = {
 }
 
 
-def cle_nom(nom):
+def cle_nom(nom: str) -> str:
+    """Enlève les accents et la ponctuation pour comparer deux noms de plats."""
     texte = unicodedata.normalize("NFKD", nom.casefold().replace("œ", "oe"))
     texte = "".join(c for c in texte if not unicodedata.combining(c))
     return " ".join(re.findall(r"[a-z0-9]+", texte))
